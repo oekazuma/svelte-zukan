@@ -25,7 +25,7 @@ async function start(options: Parameters<typeof zukan>[0] = {}, config: InlineCo
     logLevel: 'silent',
     plugins: [plugin, ...(config.plugins ?? [])],
     // no HTTP or WebSocket server: payloads are read from the spy on hot.send
-    server: { middlewareMode: true, ws: false }
+    server: { ...config.server, middlewareMode: true, ws: false }
   });
   // the race bounds the wait in case `ready` already fired
   await Promise.race([once(server.watcher, 'ready'), new Promise((r) => setTimeout(r, 3000))]);
@@ -65,7 +65,11 @@ afterEach(async () => {
 
 const list = async () => (await server.environments.client.transformRequest('virtual:svelte-zukan/catalog'))!.code;
 const meta = async (id: string) => (await server.environments.client.transformRequest(metaId(id)))!.code;
-const reloaded = () => send.mock.calls.some(([p]: unknown[]) => (p as { event?: string })?.event === 'zukan:reload');
+const reloaded = () =>
+  send.mock.calls.some(([p]: unknown[]) => {
+    const { type, event } = (p ?? {}) as { type?: string; event?: string };
+    return type === 'custom' && event === 'zukan:reload';
+  });
 const fullReloads = () =>
   send.mock.calls.filter(([p]: unknown[]) => (p as { type?: string })?.type === 'full-reload').length;
 const waitForReload = () => expect.poll(reloaded, { timeout: 10_000 }).toBe(true);
@@ -195,11 +199,19 @@ it('a group outside the root is watched', { timeout: 20_000 }, async () => {
   writeFileSync(join(tmp, 'outside/O.zukan.svelte'), '<Section title="O"><p>o</p></Section>');
   await start({ groups: { app: 'src', out: '../outside' } });
   expect(await list()).toContain('O.zukan.svelte');
-  send.mockClear();
-  writeFileSync(join(tmp, 'outside/P.zukan.svelte'), '<Section title="P"><p>p</p></Section>');
-  await waitForReload();
+  for (const [name, source] of [
+    ['P.zukan.svelte', '<Section title="P"><p>p</p></Section>'],
+    ['Lone.svelte', '<p>lone</p>'],
+    ['O.zukan.md', '# O']
+  ]) {
+    send.mockClear();
+    writeFileSync(join(tmp, 'outside', name), source);
+    await waitForReload();
+    expect(fullReloads()).toBe(0);
+  }
   expect(await list()).toContain('P.zukan.svelte');
-  expect(fullReloads()).toBe(0);
+  expect(await list()).toContain('"file":"../outside/Lone.svelte"');
+  expect(await meta('out/O')).toContain('<h1>O</h1>');
 });
 
 // macOS opens a decomposed name by its composed spelling; Linux and Windows find neither by the other
@@ -217,25 +229,33 @@ it('a groups dir written in another Unicode normalization keeps its HMR', { time
   await waitForReload();
 });
 
-it('a component in a groups dir linked through node_modules updates its props', { timeout: 25_000 }, async () => {
-  await server.close();
-  await mkdir(join(tmp, 'ui/src'), { recursive: true });
-  const component = join(tmp, 'ui/src/B.svelte');
-  writeFileSync(join(tmp, 'ui/src/B.zukan.svelte'), '<Section title="B"><p>b</p></Section>');
-  writeFileSync(component, '<script lang="ts">\n  let { a }: { a: number } = $props();\n</script>\n<p>{a}</p>');
-  await mkdir(join(tmp, 'app/node_modules'), { recursive: true });
-  symlinkSync(join(tmp, 'ui'), join(tmp, 'app/node_modules/ui'), 'junction');
-  await start({ groups: { ui: 'node_modules/ui/src' } });
-  expect(await meta('ui/B')).toContain('"name":"a"');
-  send.mockClear();
-  writeFileSync(
-    component,
-    '<script lang="ts">\n  let { a, b }: { a: number; b?: string } = $props();\n</script>\n<p>{a}</p>'
-  );
-  await waitForReload();
-  expect(fullReloads()).toBe(0);
-  expect(await meta('ui/B')).toContain('"name":"b"');
-});
+it(
+  'a component updates its props in a groups dir linked through node_modules, and in one beside it',
+  { timeout: 30_000 },
+  async () => {
+    await server.close();
+    await mkdir(join(tmp, 'ui/src'), { recursive: true });
+    const linked = join(tmp, 'ui/src/B.svelte');
+    const own = join(tmp, 'app/src/A.svelte');
+    const withProps = (props: string) => `<script lang="ts">\n  let ${props} = $props();\n</script>\n<p>{a}</p>`;
+    writeFileSync(join(tmp, 'ui/src/B.zukan.svelte'), '<Section title="B"><p>b</p></Section>');
+    for (const component of [linked, own]) writeFileSync(component, withProps('{ a }: { a: number }'));
+    await mkdir(join(tmp, 'app/node_modules'), { recursive: true });
+    symlinkSync(join(tmp, 'ui'), join(tmp, 'app/node_modules/ui'), 'junction');
+    await start({ groups: { ui: 'node_modules/ui/src', app: 'src' } });
+    for (const [id, component] of [
+      ['ui/B', linked],
+      ['app/A', own]
+    ]) {
+      expect(await meta(id)).toContain('"name":"a"');
+      send.mockClear();
+      writeFileSync(component, withProps('{ a, b }: { a: number; b?: string }'));
+      await waitForReload();
+      expect(fullReloads()).toBe(0);
+      expect(await meta(id)).toContain('"name":"b"');
+    }
+  }
+);
 
 it(
   'a props type file outside a groups dir linked through node_modules updates the props',
@@ -244,7 +264,6 @@ it(
     await server.close();
     await mkdir(join(tmp, 'ui/src/lib'), { recursive: true });
     const types = join(tmp, 'ui/src/types.ts');
-    writeFileSync(types, 'export type Props = { a: number };');
     writeFileSync(join(tmp, 'ui/src/lib/B.zukan.svelte'), '<Section title="B"><p>b</p></Section>');
     writeFileSync(
       join(tmp, 'ui/src/lib/B.svelte'),
@@ -253,8 +272,18 @@ it(
     await mkdir(join(tmp, 'app/node_modules'), { recursive: true });
     symlinkSync(join(tmp, 'ui'), join(tmp, 'app/node_modules/ui'), 'junction');
     await start({ groups: { ui: 'node_modules/ui/src/lib' } });
-    expect(await meta('ui/B')).toContain('"name":"a"');
+    expect(await meta('ui/B')).toContain('"name":"a","type":null');
     // chokidar registers an added path asynchronously, and a write before that is never reported
+    await expect
+      .poll(
+        () => {
+          writeFileSync(types, 'export type Props = { a: number };');
+          return reloaded();
+        },
+        { timeout: 10_000 }
+      )
+      .toBe(true);
+    expect(await meta('ui/B')).toContain('"name":"a","type":"number"');
     await expect
       .poll(() =>
         Object.entries(server.watcher.getWatched()).some(
@@ -319,13 +348,16 @@ const updated = (url: string) =>
     (p as { updates?: { path: string }[] })?.updates?.some((u) => u.path === url)
   );
 
+/** of the last response */
+let headers: Record<string, string>;
 /** a request through the dev server's middlewares, as a page makes it; rejected when they all pass it on */
 const get = (url: string) =>
   new Promise<string>((resolve, reject) => {
+    headers = {};
     const res = {
       statusCode: 200,
       getHeader() {},
-      setHeader() {},
+      setHeader: (name: string, value: string) => void (headers[name.toLowerCase()] = value),
       end: (body: string | Buffer) => resolve(String(body))
     };
     server.middlewares({ url, method: 'GET', headers: { host: 'localhost' } } as never, res as never, reject);
@@ -403,11 +435,25 @@ describe('modules shared with the app', () => {
         join(tmp, 'app/src/A.zukan.svelte'),
         '<script>\n  import Inner from \'./Inner.svelte\';\n</script>\n<Section title="A"><Inner /></Section>'
       );
-      await start({}, { plugins: [svelte()] });
+      const corp = { 'cross-origin-resource-policy': 'cross-origin' };
+      await start({}, { plugins: [svelte()], server: { headers: corp } });
       await list();
       await server.environments.client.transformRequest('/src/A.zukan.svelte');
+      const logged = vi.spyOn(server.config.logger, 'error');
       send.mockClear();
-      expect(await get('/src/Inner.svelte')).toMatch(/^throw new Error\(/);
+      const body = await get('/src/Inner.svelte');
+      expect(body).toMatch(/^throw new Error\(/);
+      expect(headers).toMatchObject({
+        ...corp,
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-cache'
+      });
+      await expect(import(/* @vite-ignore */ dataUrl(body))).rejects.toThrow('can only be used');
+      expect(logged).toHaveBeenCalledWith(
+        // Vite's own warm-up can log the message too
+        expect.stringMatching(/Internal server error: .*can only be used/),
+        expect.anything()
+      );
       expect(errors()).toHaveLength(0);
       writeFileSync(inner, '<script>\n  let n = $state(2);\n</script>\n<p>{n}</p>');
       await waitForReload();
@@ -468,12 +514,68 @@ describe('modules shared with the app', () => {
     });
   });
 
+  it('a component fixed before a preview asked for it reloads the catalog', { timeout: 25_000 }, async () => {
+    const component = await withComponent();
+    writeFileSync(component, '{#if}\n');
+    await waitForReload();
+    send.mockClear();
+    // as it was compiled last: the Svelte plugin sends no update
+    writeFileSync(component, '<p>b</p>\n');
+    await waitForReload();
+    send.mockClear();
+    writeFileSync(component, '{#if}\n');
+    await waitForReload();
+    await meta('app/B');
+    send.mockClear();
+    writeFileSync(component, '<script lang="ts">\n  let { q }: { q: number } = $props();\n</script>\n<p>{q}</p>\n');
+    await waitForReload();
+    expect(await meta('app/B')).toContain('"name":"q"');
+  });
+
   it("a compile error in a component the app imports stays Vite's error", { timeout: 25_000 }, async () => {
     const component = await withComponent({ inApp: true });
     writeFileSync(component, '{#if}\n');
     await expect.poll(() => errors().length, { timeout: 10_000 }).toBe(1);
     expect(reloaded()).toBe(false);
+    // a missing import that is created, and gone again before Vite reads it
+    writeFileSync(component, "<script>\n  import './Gone.svelte';\n</script>\n");
+    await expect.poll(() => errors().length, { timeout: 10_000 }).toBe(2);
+    server.watcher.emit('add', join(tmp, 'app/src/Gone.svelte'));
+    await expect.poll(() => errors().length, { timeout: 10_000 }).toBe(3);
   });
+
+  it(
+    "an error of the app's middleware or of a file it imports with a query stays Vite's error",
+    { timeout: 25_000 },
+    async () => {
+      await server.close();
+      link('svelte');
+      writeFileSync(join(tmp, 'app/src/x.css'), "@import './missing.css';\n");
+      writeFileSync(join(tmp, 'app/src/B.svelte'), '<p>b</p>\n');
+      writeFileSync(join(tmp, 'app/src/main.js'), "import './x.css?inline';\nimport './B.svelte?url';\n");
+      writeFileSync(
+        join(tmp, 'app/src/A.zukan.svelte'),
+        "<script>\n  import './x.css';\n  import B from './B.svelte';\n</script>\n<Section title=\"A\"><B /></Section>"
+      );
+      const app: Plugin = {
+        name: 'app',
+        configureServer: (server) =>
+          void server.middlewares.use('/boom', (_req, _res, next) => next(new Error('app failed')))
+      };
+      await start({}, { plugins: [svelte(), app] });
+      await list();
+      for (const id of ['/src/main.js', '/src/B.svelte?url', '/src/A.zukan.svelte', '/src/B.svelte'])
+        await server.environments.client.transformRequest(id);
+      send.mockClear();
+      await get('/boom').catch(() => {});
+      expect(errors()).toMatchObject([[{ err: { message: 'app failed' } }]]);
+      await get('/src/x.css?inline').catch(() => {});
+      expect(errors()).toHaveLength(2);
+      writeFileSync(join(tmp, 'app/src/B.svelte'), '{#if}\n');
+      await expect.poll(() => errors().length, { timeout: 10_000 }).toBe(3);
+      expect(reloaded()).toBe(false);
+    }
+  );
 
   // without the names, the import would fail to link ("does not provide an export named") before the module throws
   it(
@@ -483,19 +585,21 @@ describe('modules shared with the app', () => {
       await server.close();
       link('svelte');
       writeFileSync(join(tmp, 'app/src/bad.ts'), 'export const x = ;\n');
+      writeFileSync(join(tmp, 'app/src/twice.ts'), 'let a, a;\nlet b, b;\n');
+      writeFileSync(join(tmp, 'app/src/mid.ts'), "export { w, default as Bad } from './bad.ts';\n");
       writeFileSync(
         join(tmp, 'app/src/A.zukan.svelte'),
-        "<script>\n  import { x, y as z, 'a-b' as ab } from './bad.ts';\n</script>\n<Section title=\"A\"><p>{x}{z}{ab}</p></Section>"
+        "<script>\n  import { x, y as z, 'a-b' as ab } from './bad.ts';\n  import { w, Bad } from './mid.ts';\n  import './twice.ts';\n</script>\n<Section title=\"A\"><p>{x}{z}{ab}{w}{Bad}</p></Section>"
       );
-      await start({}, { plugins: [svelte()] });
+      await start({}, { plugins: [svelte()], base: '/app/' });
       await list();
-      await server.environments.client.transformRequest('/src/A.zukan.svelte');
-      const body = await get('/src/bad.ts');
+      for (const id of ['/src/A.zukan.svelte', '/src/mid.ts']) await server.environments.client.transformRequest(id);
+      const body = await get('/app/src/bad.ts');
       expect(body).not.toContain(tmp);
-      const data = (code: string) => 'data:text/javascript,' + encodeURIComponent(code);
-      const importer = `import { x, y, 'a-b' as ab } from ${JSON.stringify(data(body))}; export default [x, y, ab];`;
+      const importer = `import { x, y, 'a-b' as ab, w } from ${JSON.stringify(dataUrl(body))}; export default [x, y, ab, w];`;
       // the path is relative to the root, as Oxc's relative to the working directory is not
-      await expect(import(/* @vite-ignore */ data(importer))).rejects.toThrow(/\[ src[\\/]bad\.ts:1:18 \]/);
+      await expect(import(/* @vite-ignore */ dataUrl(importer))).rejects.toThrow(/\[ src[\\/]bad\.ts:1:18 \]/);
+      expect((await get('/app/src/twice.ts')).match(/\[ src[\\/]+twice\.ts:/g)).toHaveLength(2);
     }
   );
 
@@ -520,9 +624,8 @@ describe('modules shared with the app', () => {
       for (const id of ['/src/A.zukan.svelte', '/src/outer.ts', '/src/mid.ts', '/src/cycle.ts', '/src/named.ts'])
         await server.environments.client.transformRequest(id);
       const body = await get('/src/bad.ts');
-      const data = (code: string) => 'data:text/javascript,' + encodeURIComponent(code);
-      const importer = `import { x, y } from ${JSON.stringify(data(body))}; export default [x, y];`;
-      await expect(import(/* @vite-ignore */ data(importer))).rejects.toThrow(/\[ src[\\/]bad\.ts:1:18 \]/);
+      const importer = `import { x, y } from ${JSON.stringify(dataUrl(body))}; export default [x, y];`;
+      await expect(import(/* @vite-ignore */ dataUrl(importer))).rejects.toThrow(/\[ src[\\/]bad\.ts:1:18 \]/);
       // `export * as` names the module itself, so what its importers import is not asked of the failed module
       expect(body).not.toContain('"z"');
     }
@@ -599,7 +702,14 @@ describe('modules shared with the app', () => {
       writeFileSync(join(tmp, 'app/src/main.js'), `import './${name}';\n`);
       await start({}, { plugins: [svelte()] });
       await list();
-      await server.environments.client.transformRequest('/src/main.js').catch(() => {});
+      const loadApp = () => server.environments.client.transformRequest('/src/main.js').catch(() => {});
+      await loadApp();
+      send.mockClear();
+      // Vite reloads an app with a missing import on every creation; the catalog has nothing to load again
+      writeFileSync(join(tmp, 'app/src/other.ts'), '');
+      await expect.poll(fullReloads, { timeout: 10_000 }).toBeGreaterThan(0);
+      expect(reloaded()).toBe(false);
+      await loadApp();
       send.mockClear();
       expect(await get('/src/A.zukan.svelte')).toMatch(/^throw new Error\(/);
       writeFileSync(join(tmp, 'app/src', name), source);
@@ -670,6 +780,7 @@ describe('modules shared with the app', () => {
 });
 
 const errors = () => send.mock.calls.filter(([p]: unknown[]) => (p as { type?: string })?.type === 'error');
+const dataUrl = (code: string) => 'data:text/javascript,' + encodeURIComponent(code);
 
 // `@tailwindcss/vite` calls `addWatchFile` on every file it scans, which makes the stylesheet an importer of each
 describe('with @tailwindcss/vite', () => {
@@ -924,11 +1035,49 @@ it('editing a props type after its component is deleted is not an error', { time
   expect(fullReloads()).toBe(0);
   expect(await meta('app/A')).toContain('"props":null');
   for (const b of ['string', 'number']) {
+    send.mockClear();
     writeFileSync(types, `export type Props = { a: number; b?: ${b} };\n`);
     await new Promise((r) => setTimeout(r, 1000));
+    expect(errors()).toEqual([]);
   }
-  expect(errors()).toEqual([]);
+  // no component reads the file any more
+  expect(reloaded()).toBe(false);
 });
+
+it(
+  'components that import their props types from one file each update with their own type',
+  { timeout: 25_000 },
+  async () => {
+    await server.close();
+    const types = join(tmp, 'app/src/Types.svelte');
+    const source = (a: string, b: string, markup = '') =>
+      `<script module lang="ts">\n  export type A = { p: ${a} };\n  export type B = { p: ${b} };\n</script>\n${markup}`;
+    writeFileSync(types, source('number', 'number'));
+    for (const name of ['A', 'B']) {
+      writeFileSync(join(tmp, `app/src/${name}.zukan.svelte`), '<Section title="S"><p>s</p></Section>');
+      writeFileSync(
+        join(tmp, `app/src/${name}.svelte`),
+        `<script lang="ts">\n  import type { ${name} } from './Types.svelte';\n  let { p }: ${name} = $props();\n</script>\n<p>{p}</p>`
+      );
+    }
+    await start();
+    expect(await meta('app/A')).toContain('"name":"p","type":"number"');
+    expect(await meta('app/B')).toContain('"name":"p","type":"number"');
+    send.mockClear();
+    writeFileSync(types, source('number', 'number', '<p>types</p>'));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(reloaded()).toBe(false);
+    writeFileSync(types, source('string', 'number'));
+    await waitForReload();
+    // read again in another order than at first
+    expect(await meta('app/B')).toContain('"name":"p","type":"number"');
+    expect(await meta('app/A')).toContain('"name":"p","type":"string"');
+    send.mockClear();
+    writeFileSync(types, source('string', 'boolean'));
+    await waitForReload();
+    expect(await meta('app/B')).toContain('"name":"p","type":"boolean"');
+  }
+);
 
 it('a component created next to a served catalog file gets its props table', { timeout: 15_000 }, async () => {
   await list();
@@ -939,7 +1088,7 @@ it('a component created next to a served catalog file gets its props table', { t
   expect(await meta('app/A')).toContain('"name":"a","type":"number"');
 });
 
-it('route files and tests that the list leaves out do not reload the catalog', { timeout: 15_000 }, async () => {
+it('files that the list leaves out do not reload the catalog', { timeout: 15_000 }, async () => {
   await list();
   send.mockClear();
   mkdirSync(join(tmp, 'app/src/routes/about'), { recursive: true });
@@ -947,6 +1096,7 @@ it('route files and tests that the list leaves out do not reload the catalog', {
   writeFileSync(join(tmp, 'app/src/routes/Nav.svelte'), '<p>nav</p>');
   writeFileSync(join(tmp, 'app/src/+layout.svelte'), '<slot />');
   writeFileSync(join(tmp, 'app/src/A.test.svelte'), '<p>test</p>');
+  writeFileSync(join(tmp, 'app/src/helper.ts'), 'export {};');
   // a negative check needs a bounded wait
   await new Promise((r) => setTimeout(r, 1000));
   expect(reloaded()).toBe(false);
@@ -956,7 +1106,11 @@ describe('Tailwind CSS', () => {
   const brand = '@import "tailwindcss";\n@theme { --color-brand: #ff3e00; }\n';
 
   /** restarts the server with Tailwind linked into the app and `files` (relative to the temp dir) written */
-  async function withTailwind(files: Record<string, string>, config: InlineConfig = {}) {
+  async function withTailwind(
+    files: Record<string, string>,
+    config: InlineConfig = {},
+    options: Parameters<typeof zukan>[0] = {}
+  ) {
     await server.close();
     for (const name of ['tailwindcss', '@tailwindcss/node']) {
       const at = join(tmp, 'app/node_modules', name);
@@ -967,7 +1121,7 @@ describe('Tailwind CSS', () => {
       mkdirSync(dirname(join(tmp, file)), { recursive: true });
       writeFileSync(join(tmp, file), content);
     }
-    await start({}, config);
+    await start(options, config);
   }
 
   const transform = async (id: string) => (await server.environments.client.transformRequest(id))!.code;
@@ -989,6 +1143,8 @@ describe('Tailwind CSS', () => {
       );
     });
   const variables = (data: Data) => data.tailwind!.map((t) => t.variables as Record<string, string>);
+  const entryModule = () =>
+    (plugin.load as (id: string) => unknown).call({ environment: server.environments.client }, '\0' + ENTRY);
 
   it("resolves and loads the Tailwind list and one entry's data", { timeout: 30_000 }, async () => {
     await withTailwind({ 'app/src/app.css': brand });
@@ -1034,25 +1190,83 @@ describe('Tailwind CSS', () => {
   it('resolves CSS imports through Vite aliases', { timeout: 30_000 }, async () => {
     await withTailwind(
       {
-        'app/src/app.css': '@import "tailwindcss";\n@import "$lib/theme.css";\n',
-        'app/src/lib/theme.css': '@theme { --color-aliased: red; }\n'
+        'app/src/app.css': '@import "tailwindcss";\n@import "$lib/theme.css";\n@import "$lib/bare";\n',
+        'app/src/lib/theme.css': '@theme { --color-aliased: red; }\n',
+        'app/src/lib/bare.css': '@theme { --color-bare: red; }\n'
       },
       { resolve: { alias: { $lib: join(tmp, 'app/src/lib') } } }
     );
     const { data } = await catalogJson();
-    // theme.css is a partial of app.css, not an entry of its own
+    // theme.css and bare.css are partials of app.css, not entries of their own
     expect(data.tailwind!.map((t) => [t.file, t.error])).toEqual([['src/app.css', undefined]]);
-    expect(variables(data)[0]['--color-aliased']).toBe('red');
+    expect(variables(data)[0]).toMatchObject({ '--color-aliased': 'red', '--color-bare': 'red' });
+  });
+
+  it('resolves CSS imports and plugins as `@tailwindcss/vite` does', { timeout: 30_000 }, async () => {
+    const theme = (name: string) => `@theme { --color-${name}: red; }\n`;
+    const colorPlugin = (name: string) =>
+      `module.exports = { handler() {}, config: { theme: { extend: { colors: { ${name}: 'red' } } } } };\n`;
+    const imports = ['styles/plain.css', '$linked/a.css', '@tokens/index.css', '@styled', '@acme/cond'];
+    const modules = 'app/node_modules/@acme';
+    mkdirSync(join(tmp, 'shared/linked'), { recursive: true });
+    symlinkSync(join(tmp, 'shared/linked'), join(tmp, 'app/linked'), 'junction');
+    await withTailwind(
+      {
+        'app/src/app.css': `@import "tailwindcss";\n${imports.map((i) => `@import "${i}";\n`).join('')}@plugin "$lib/plugin.js";\n@plugin "@acme/both";\n`,
+        'app/src/styles/plain.css': theme('plain'),
+        'app/lib/plugin.js': colorPlugin('lib'),
+        // a relative import goes by the path of the link
+        'shared/linked/a.css': '@import "../beside.css";\n',
+        'app/beside.css': theme('linked'),
+        [`${modules}/tokens/package.json`]: '{ "name": "@acme/tokens" }',
+        [`${modules}/tokens/index.css`]: theme('tokens'),
+        [`${modules}/styled/package.json`]: '{ "name": "@acme/styled", "style": "style.css" }',
+        [`${modules}/styled/style.css`]: theme('styled'),
+        [`${modules}/cond/package.json`]:
+          '{ "name": "@acme/cond", "exports": { "development": "./dev.css", "default": "./default.css" } }',
+        [`${modules}/cond/dev.css`]: theme('cond'),
+        [`${modules}/cond/default.css`]: '',
+        [`${modules}/both/package.json`]: '{ "name": "@acme/both", "main": "main.js" }',
+        [`${modules}/both/main.js`]: colorPlugin('both'),
+        'app/src/dir.css': '@import "tailwindcss";\n@import "$lib/dir";\n',
+        'app/lib/dir/index.css': ''
+      },
+      {
+        resolve: {
+          alias: {
+            $lib: join(tmp, 'app/lib'),
+            $linked: '../linked',
+            '@tokens': '@acme/tokens',
+            '@styled': '@acme/styled',
+            '@acme/both': join(tmp, 'app/lib/both.css')
+          }
+        }
+      }
+    );
+    const { data } = await catalogJson();
+    expect(data.tailwind!.map((t) => [t.file, t.error])).toEqual([
+      ['src/app.css', undefined],
+      ['src/dir.css', expect.stringContaining("'$lib/dir'")]
+    ]);
+    const colors = ['plain', 'linked', 'tokens', 'styled', 'cond', 'lib', 'both'].map((c) => [`--color-${c}`, 'red']);
+    expect(variables(data)[0]).toMatchObject(Object.fromEntries(colors));
   });
 
   it('reloads the catalog when a watched file changes the data', { timeout: 30_000 }, async () => {
-    await withTailwind({ 'app/src/app.css': brand });
+    await withTailwind({
+      'app/src/app.css': brand,
+      'app/src/main.js': "import './other.js';\n",
+      'app/src/other.js': 'export {};\n'
+    });
     await transform(TAILWIND);
+    await transform('/src/main.js');
     send.mockClear();
     writeFileSync(join(tmp, 'app/src/app.css'), brand.replace('#ff3e00', '#000'));
     await waitForReload();
     expect(fullReloads()).toBe(0);
     expect(await firstSource()).toContain('"--color-brand":"#000"');
+    // another URL would load the app's module a second time, with a state of its own
+    expect(await transform('/src/main.js')).not.toContain('?t=');
   });
 
   it('does not reload when the data did not change', { timeout: 30_000 }, async () => {
@@ -1068,8 +1282,14 @@ describe('Tailwind CSS', () => {
   });
 
   it('picks up a CSS entry created in a searched dir', { timeout: 30_000 }, async () => {
-    await withTailwind({ 'app/src/app.css': brand });
-    await transform(TAILWIND);
+    // the root's src is searched too, whatever the groups
+    await withTailwind(
+      { 'app/src/app.css': brand, 'app/src/lib/B.zukan.svelte': '' },
+      {},
+      { groups: { ui: 'src/lib' } }
+    );
+    expect(await entryModule()).toContain(TAILWIND);
+    expect(await transform(TAILWIND)).toContain('"file":"src/app.css"');
     send.mockClear();
     writeFileSync(join(tmp, 'app/src/other.css'), '@theme { --color-other: blue; }\n');
     await waitForReload();
@@ -1086,6 +1306,50 @@ describe('Tailwind CSS', () => {
     expect(fullReloads()).toBe(0);
     expect(await transform(TAILWIND)).toContain('"file":"src/extra.css"');
   });
+
+  // an editor can empty a file before it writes it; the watcher reports the file once
+  it('picks up an entry written after its change was reported', { timeout: 30_000 }, async () => {
+    await withTailwind(
+      { 'app/src/app.css': brand, 'app/src/extra.css': '' },
+      { server: { watch: { ignored: ['**/extra.css'] } } }
+    );
+    await transform(TAILWIND);
+    send.mockClear();
+    const file = join(tmp, 'app/src/extra.css');
+    const css = '@theme { --color-extra: blue; }\n';
+    const read = async () => {
+      writeFileSync(file, css);
+      return css;
+    };
+    (plugin.hotUpdate as (...args: unknown[]) => unknown).call(
+      { environment: server.environments.client },
+      { type: 'update', file, modules: [], timestamp: Date.now(), read }
+    );
+    await waitForReload();
+    expect(await transform(TAILWIND)).toContain('"file":"src/extra.css"');
+  });
+
+  it(
+    'drops the tokens of a file in a linked groups dir that is edited into a plain one',
+    { timeout: 30_000 },
+    async () => {
+      mkdirSync(join(tmp, 'ui'));
+      symlinkSync(join(tmp, 'ui'), join(tmp, 'app/linked'), 'junction');
+      await withTailwind(
+        {
+          'ui/app.css': '@import "tailwindcss";\n@import "./tokens.css";\n',
+          'ui/tokens.css': '@theme { --color-linked: red; }\n'
+        },
+        {},
+        { groups: { ui: 'linked' } }
+      );
+      expect(await firstSource()).toContain('"--color-linked":"red"');
+      send.mockClear();
+      writeFileSync(join(tmp, 'ui/tokens.css'), 'p {}\n');
+      await waitForReload();
+      expect(await firstSource()).not.toContain('--color-linked');
+    }
+  );
 
   it('picks up a plain CSS file edited to import an entry', { timeout: 30_000 }, async () => {
     await withTailwind({ 'app/src/tw.css': brand, 'app/src/app.css': 'body { margin: 0; }\n' });
@@ -1141,8 +1405,6 @@ describe('Tailwind CSS', () => {
   });
 
   describe('with a plain entry whose Tailwind files are outside the searched directories', () => {
-    const entryModule = () =>
-      (plugin.load as (id: string) => unknown).call({ environment: server.environments.client }, '\0' + ENTRY);
     const files = {
       'app/src/app.css': '@import "../../theme/tw.css";\n@import "../styles/tokens.css";\n',
       'theme/tw.css': '@import "tailwindcss";\n',
