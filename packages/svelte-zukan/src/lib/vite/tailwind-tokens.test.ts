@@ -201,7 +201,7 @@ describe('extractTokens', () => {
       value: '#123'
     });
     expect(token('font-family', 'font-display')).toEqual({ class: 'font-display', cssVariable: null, value: "'X'" });
-    // a theme variable gives the class its place in the theme's order, and a class without one comes first
+    // a theme variable named like the class gives it its place; the others, keywords aside, come first
     const classes = (id: TailwindCategoryId) =>
       result.categories.find((c) => c.id === id)?.tokens.map((t) => t.class) ?? [];
     expect(classes('background-color').slice(-4)).toEqual(['bg-hero', 'bg-current', 'bg-inherit', 'bg-transparent']);
