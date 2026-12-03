@@ -1086,6 +1086,34 @@ describe('hotUpdate of the catalog list', () => {
     expect(ctx.environment.hot.send).toHaveBeenCalledWith({ type: 'custom', event: 'zukan:reload' });
   });
 
+  it('watches a missing props type file of a linked groups dir by its real path, and reloads once it is there', async () => {
+    const { tmp, root } = await makeApp();
+    mkdirSync(`${tmp}/ui/src`, { recursive: true });
+    await writeFile(`${tmp}/ui/src/B.zukan.svelte`, source);
+    await writeFile(
+      `${tmp}/ui/src/B.svelte`,
+      `<script lang="ts">import type { Props } from '../types'; let { a }: Props = $props();</script>`
+    );
+    mkdirSync(`${root}/node_modules`, { recursive: true });
+    symlinkSync(`${tmp}/ui`, `${root}/node_modules/ui`, 'junction');
+    const { p } = boot(root, { groups: { ui: 'node_modules/ui/src' } });
+    const server = fakeServer(root);
+    p.configureServer(server);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('ui/B'));
+    // Vite's watcher ignores node_modules
+    expect(server.watcher.add).toHaveBeenLastCalledWith(expect.arrayContaining([`${tmp}/ui/types.ts`]));
+    await writeFile(`${tmp}/ui/types.ts`, 'export type Props = { a: number };');
+    const ctx = {
+      environment: {
+        config: { consumer: 'client' },
+        hot: { send: vi.fn() },
+        moduleGraph: { getModuleById: vi.fn(), idToModuleMap: new Map(), invalidateModule: vi.fn() }
+      }
+    };
+    p.hotUpdate.call(ctx, { type: 'create', file: `${tmp}/ui/types.ts`, modules: [], timestamp: 1 });
+    expect(ctx.environment.hot.send).toHaveBeenCalledWith({ type: 'custom', event: 'zukan:reload' });
+  });
+
   it('tells the components of a linked groups dir by the configured dir', async () => {
     const { tmp, root } = await makeApp();
     // the configured dir does not end in /src, so its routes/ holds components; the real one does
