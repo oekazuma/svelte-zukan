@@ -1,3 +1,4 @@
+import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 import {
   META,
@@ -40,6 +41,13 @@ describe('generateCatalogModule', () => {
 
 describe('generateEntryModule', () => {
   const base = { appFile: '/lib/app/App.svelte', title: 'zukan', locale: 'en' as const, searched: [] };
+
+  it('passes the list of uncataloged components, the reason the list is missing and the title', () => {
+    const code = generateEntryModule({ ...base, logo: null, wrapper: null, title: 'My UI' });
+    expect(code).toMatch(/^ {6}uncataloged,$/m);
+    expect(code).toContain('listError: error,');
+    expect(code).toContain('title: "My UI",');
+  });
 
   it('uses a logo URL as it is, with no import', () => {
     const code = generateEntryModule({ ...base, logo: null, logoUrl: '/app/logo.svg', wrapper: null });
@@ -147,6 +155,7 @@ describe('generateTailwindModule', () => {
       css: '.x{}'
     };
     const code = generateTailwindModule([source, { ...source, id: 'def456', file: 'src/b.css', error: 'boom' }]);
+    expect(parseSync('x.js', code, { sourceType: 'module' }).errors).toEqual([]);
     expect(code).toContain('export const tailwind = [');
     expect(code).toContain('"id":"abc123","file":"src/app.css","error":null');
     expect(code).toContain('"id":"def456","file":"src/b.css","error":"boom"');
