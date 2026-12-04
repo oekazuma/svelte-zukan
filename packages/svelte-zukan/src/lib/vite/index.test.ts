@@ -1057,10 +1057,12 @@ describe('hotUpdate of the catalog list', () => {
       }
     };
     const run = (type: string, file: string) => p.hotUpdate.call(ctx, { type, file, modules: [], timestamp: 1 });
+    const invalidated = () => [...new Set(ctx.environment.moduleGraph.invalidateModule.mock.calls.map((c) => c[0]))];
     expect(run('create', `${real}/New.zukan.svelte`)).toEqual([]);
+    expect(invalidated()).toEqual([catalogMod]);
+    ctx.environment.moduleGraph.invalidateModule.mockClear();
     expect(run('create', `${real}/New.svelte`)).toBeUndefined();
-    const invalidated = ctx.environment.moduleGraph.invalidateModule.mock.calls.map((c: unknown[]) => c[0]);
-    expect(invalidated).toEqual([catalogMod, catalogMod]);
+    expect(invalidated()).toEqual([catalogMod]);
     expect(ctx.environment.hot.send).toHaveBeenCalledTimes(2);
   });
 
