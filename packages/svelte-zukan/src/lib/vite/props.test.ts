@@ -1748,6 +1748,25 @@ export type Without<T, U> = Omit<T, keyof U>;
     expect(named.props.map((p) => [p.name, p.type])).toEqual([['b', null]]);
   });
 
+  it.each([
+    ['Pick', 'label, size', ['label', 'size']],
+    ['Omit', 'k: own', ['k']]
+  ])('names `%s` with `keyof` of a type that has a computed key', (utility, pattern, names) => {
+    const file = component(
+      `  const k = 'size';\n  type Own = { [k]: string; label: string };\n  type All = { k: number; size: string; label: string };\n  let { ${pattern} }: ${utility}<All, keyof Own> = $props();`
+    );
+    const found = read(file)!;
+    expect(found.typeName).toBe(`${utility}<All, keyof Own>`);
+    expect(found.props.map((p) => [p.name, p.type])).toEqual(names.map((name) => [name, null]));
+  });
+
+  it('reads `keyof` of a type with a string in brackets as a key', () => {
+    const file = component(
+      "  type Own = { ['size']: string };\n  type All = { size: string; label: string };\n  let { label }: Omit<All, keyof Own> = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['label', 'string']]);
+  });
+
   it('expands Omit and Pick over a type it reads, and names them over a package type', () => {
     write('lib/types.ts', 'export type Base = { a: string; b?: number; c: boolean };\n');
     const file = component(

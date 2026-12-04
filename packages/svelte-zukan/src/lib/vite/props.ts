@@ -784,8 +784,10 @@ export function extractProps(
     const start = members.length;
     const named = typeNames.length;
     collect(type.typeAnnotation as Node, scope, depth, bindings);
-    const keys = members.splice(start).flatMap((m) => (m.node.key ? [keyName(m.node.key as Node)] : []));
-    if (typeNames.length === named) return keys;
+    const keyed = members.splice(start).filter((m) => m.node.key);
+    // a computed key (`[k]`) is the value of a variable, so which key it is is not known
+    const known = keyed.every((m) => !m.node.computed || (m.node.key as Node).type === 'Literal');
+    if (known && typeNames.length === named) return keyed.map((m) => keyName(m.node.key as Node));
     typeNames.length = named;
     return null;
   }
