@@ -107,10 +107,30 @@ describe('extractTokens', () => {
 
   it('names an @theme inline variable of another namespace that the class reads', async () => {
     const { token } = await load(
-      '@import "tailwindcss";\n@theme inline { --container-card: 20rem; --border-width-thick: 3px; }'
+      '@import "tailwindcss";\n@theme inline { --container-card: 20rem; --border-width-thick: 3px; --color-mint: #9fc;' +
+        ' --spacing-gap: 6px; --margin-page: 7px; --text-note: 8px; --font-weight-heavy: 850; --tracking-loose: 9px;' +
+        ' --leading-card: 10px; --height-bar: 15px; --opacity-ghost: 0.33; --z-index-modal: 999; }'
     );
     expect(token('width', 'w-card')).toEqual({ class: 'w-card', cssVariable: '--container-card', value: '20rem' });
     expect(token('border-width', 'border-thick')?.cssVariable).toBe('--border-width-thick');
+    for (const [id, cls, cssVariable] of [
+      ['text-color', 'text-mint', '--color-mint'],
+      ['border-color', 'border-mint', '--color-mint'],
+      ['margin', 'm-gap', '--spacing-gap'],
+      ['margin', 'm-page', '--margin-page'],
+      ['font-size', 'text-note', '--text-note'],
+      ['font-weight', 'font-heavy', '--font-weight-heavy'],
+      ['letter-spacing', 'tracking-loose', '--tracking-loose'],
+      ['line-height', 'leading-card', '--leading-card'],
+      ['line-height', 'leading-gap', '--spacing-gap'],
+      ['width', 'w-gap', '--spacing-gap'],
+      ['height', 'h-gap', '--spacing-gap'],
+      ['height', 'h-bar', '--height-bar'],
+      ['opacity', 'opacity-ghost', '--opacity-ghost'],
+      ['z-index', 'z-modal', '--z-index-modal']
+    ] as const) {
+      expect(token(id, cls)?.cssVariable).toBe(cssVariable);
+    }
   });
 
   it('resolves a theme variable with an escaped dot', async () => {
@@ -151,9 +171,42 @@ describe('extractTokens', () => {
   });
 
   it('leaves out side-specific border colors', async () => {
-    const { classesOf } = await load('@import "tailwindcss";');
+    const { result, classesOf } = await load('@import "tailwindcss";');
     expect(classesOf('border-red-500')).toEqual(['border-color']);
     expect(classesOf('border-t-red-500')).toEqual([]);
+    expect(result.css).toContain('.border-red-500 {');
+    expect(result.css).not.toContain('.border-t-red-500 {');
+  });
+
+  it('leaves out a utility that sets the property only under a condition or in a state', async () => {
+    const { classesOf } = await load(
+      '@import "tailwindcss";\n@utility p-card { padding: 1px; }\n@utility p-print { @media print { padding: 8px; } }\n' +
+        '@utility p-hover { &:hover { padding: 3px; } }'
+    );
+    expect(classesOf('p-card')).toEqual(['padding', 'spacing']);
+    expect(classesOf('p-print')).toEqual([]);
+    expect(classesOf('p-hover')).toEqual([]);
+  });
+
+  it('names the theme variable a @utility reads, and no variable from outside the theme', async () => {
+    const { result, token } = await load(
+      `@import "tailwindcss";\n:root { --font-display: 'X'; }\n@theme { --brand-hero: #123; }\n` +
+        '@utility bg-hero { background-color: var(--brand-hero); }\n' +
+        '@utility bg-panel { background-color: var(--brand-hero); }\n' +
+        '@utility font-display { font-family: var(--font-display); }'
+    );
+    expect(token('background-color', 'bg-hero')).toEqual({
+      class: 'bg-hero',
+      cssVariable: '--brand-hero',
+      value: '#123'
+    });
+    expect(token('font-family', 'font-display')).toEqual({ class: 'font-display', cssVariable: null, value: "'X'" });
+    // a theme variable named like the class gives it its place; the others, keywords aside, come first
+    const classes = (id: TailwindCategoryId) =>
+      result.categories.find((c) => c.id === id)?.tokens.map((t) => t.class) ?? [];
+    expect(classes('background-color').slice(-4)).toEqual(['bg-hero', 'bg-current', 'bg-inherit', 'bg-transparent']);
+    expect(classes('background-color')[0]).toBe('bg-panel');
+    expect(classes('font-family')).toEqual(['font-display', 'font-sans', 'font-serif', 'font-mono']);
   });
 
   it("reads shadow values from the rule's own shadow variable", async () => {
@@ -169,10 +222,17 @@ describe('extractTokens', () => {
   it('names the drop shadow variable that the shadow helper reads', async () => {
     const { token } = await load('@import "tailwindcss";');
     expect(token('drop-shadow', 'drop-shadow-md')?.cssVariable).toBe('--drop-shadow-md');
-    const escaped = await load('@import "tailwindcss";\n@theme { --drop-shadow-1\\.5: 0 0 1px red; }');
+    const escaped = await load(
+      '@import "tailwindcss";\n@theme { --drop-shadow-1\\.5: 0 0 1px red; --shadow-flat: none; }'
+    );
     expect(escaped.token('drop-shadow', 'drop-shadow-1.5')?.cssVariable).toBe('--drop-shadow-1.5');
     // Tailwind copies a box shadow's value into `--tw-shadow` instead of reading `--shadow-lg`
     expect(token('box-shadow', 'shadow-lg')?.cssVariable).toBeNull();
+    expect(escaped.token('box-shadow', 'shadow-flat')).toEqual({
+      class: 'shadow-flat',
+      cssVariable: null,
+      value: 'none'
+    });
   });
 
   it("leaves out Tailwind's reference-only compatibility variables, but keeps the project's @theme reference", async () => {
@@ -209,7 +269,7 @@ describe('extractTokens', () => {
     const dir = normalizePath(realpathSync(mkdtempSync(join(tmpdir(), 'zukan-tailwind-tokens-'))));
     writeFileSync(
       join(dir, 'tw.config.mjs'),
-      "export default { theme: { extend: { colors: { brand: '#123456' } } } };"
+      "export default { theme: { extend: { colors: { brand: '#123456', alias: 'var(--primary)' } } } };"
     );
     writeFileSync(
       join(dir, 'plug.mjs'),
@@ -223,13 +283,27 @@ describe('extractTokens', () => {
     expect(result.variables).toMatchObject({ '--color-brand': '#123456', '--color-plug': '#0a0b0c' });
     // the class carries the literal value, so a root declaration of the same name is not what it reads
     const declared = await load(
-      `@import "tailwindcss";\n@config "${dir}/tw.config.mjs";\n:root { --color-brand: #abcdef; }`
+      `@import "tailwindcss";\n@config "${dir}/tw.config.mjs";\n:root { --color-brand: #abcdef; --primary: red; }`
     );
     expect(declared.token('background-color', 'bg-brand')).toEqual({
       class: 'bg-brand',
       cssVariable: null,
       value: '#123456'
     });
+    // nor is the variable of another name that its value reads
+    expect(declared.token('background-color', 'bg-alias')).toEqual({
+      class: 'bg-alias',
+      cssVariable: null,
+      value: 'red'
+    });
+  });
+
+  it("lists a @config value that repeats Tailwind's default", async () => {
+    const dir = normalizePath(realpathSync(mkdtempSync(join(tmpdir(), 'zukan-tailwind-tokens-'))));
+    writeFileSync(join(dir, 'tw.config.mjs'), "export default { theme: { extend: { screens: { sm: '40rem' } } } };");
+    const { result, token } = await load(`@import "tailwindcss";\n@config "${dir}/tw.config.mjs";`);
+    expect(result.variables['--breakpoint-sm']).toBe('40rem');
+    expect(token('breakpoints', null)).toMatchObject({ value: '40rem' });
   });
 
   it.each([
@@ -412,6 +486,20 @@ export default plugin.withOptions(
           `${stem}-transparent`
         ]);
       }
+      const project = await load(
+        '@import "tailwindcss"; @theme { --color-text: currentColor; --border-color-arrow: transparent transparent red;' +
+          ' --border-color-wedge: red transparent; --color-last: blue; }'
+      );
+      expect(classes(project.result, 'border-color').slice(-7)).toEqual(
+        ['arrow', 'wedge', 'last', 'current', 'inherit', 'transparent', 'text'].map((name) => `border-${name}`)
+      );
+    });
+
+    it('keeps a font named by a keyword in its @theme order', async () => {
+      const { result } = await load(
+        '@import "tailwindcss"; @theme { --font-heading: inherit; --font-body: Bar, serif; }'
+      );
+      expect(classes(result, 'font-family').slice(-2)).toEqual(['font-heading', 'font-body']);
     });
 
     const classes = (result: Awaited<ReturnType<typeof load>>['result'], id: TailwindCategoryId) =>
@@ -448,10 +536,14 @@ export default plugin.withOptions(
       expect(classes(result, 'breakpoints')).toEqual(
         ['sm', 'md', 'lg', 'xl', '2xl'].map((size) => `--breakpoint-${size}`)
       );
+      expect(classes(result, 'z-index')).toEqual(['0', '10', '20', '30', '40', '50', 'auto'].map((z) => `z-${z}`));
     });
 
     it('lists project colors in their @theme order', async () => {
-      const { result } = await load('@import "tailwindcss"; @theme { --color-zeta: red; --color-alpha: blue; }');
+      const { result } = await load(
+        '@import "tailwindcss"; @theme { --color-zeta: red; --color-alpha: blue; --color-hue: 250;' +
+          ' --color-brand: oklch(0.6 0.2 var(--color-hue)); }'
+      );
       const colors = classes(result, 'background-color');
       expect(colors.indexOf('bg-zeta')).toBe(colors.indexOf('bg-alpha') - 1);
       expect(colors.slice(colors.indexOf('bg-red-50'), colors.indexOf('bg-red-50') + 3)).toEqual([
@@ -459,6 +551,14 @@ export default plugin.withOptions(
         'bg-red-100',
         'bg-red-200'
       ]);
+      for (const [id, stem] of [
+        ['background-color', 'bg'],
+        ['text-color', 'text'],
+        ['border-color', 'border']
+      ] as const) {
+        const names = classes(result, id);
+        expect(names.indexOf(`${stem}-hue`)).toBe(names.indexOf(`${stem}-brand`) - 1);
+      }
     });
 
     it('orders sizes by their value, with project tokens among the defaults', async () => {
@@ -525,14 +625,19 @@ export default plugin.withOptions(
   });
 
   it('prefixes classes and variables', async () => {
-    const { result, token } = await load('@import "tailwindcss" prefix(tw);');
+    const { result, token } = await load(
+      '@import "tailwindcss" prefix(tw);\n:root { --color-brand: blue; }\n@theme { --color-brand: var(--color-brand); }'
+    );
     expect(result.prefix).toBe('tw');
     expect(token('background-color', 'tw:bg-red-500')).toEqual({
       class: 'tw:bg-red-500',
       cssVariable: '--tw-color-red-500',
       value: expect.stringMatching(/^(oklch|#)/)
     });
+    // the theme's variable, not the root one its value reads
+    expect(token('background-color', 'tw:bg-brand')?.cssVariable).toBe('--tw-color-brand');
     expect(token('padding', 'tw:p-4')?.value).toBe('calc(0.25rem * 4)');
+    expect(token('padding', 'tw:p-2.5')?.value).toBe('calc(0.25rem * 2.5)');
     expect(token('breakpoints', null)).toEqual({ class: null, cssVariable: '--tw-breakpoint-sm', value: '40rem' });
     expect(result.categories.find((c) => c.id === 'spacing')?.tokens[0].cssVariable).toBe('--tw-spacing');
     expect(result.css).toContain('.tw\\:bg-red-500 {');
@@ -594,14 +699,32 @@ export default plugin.withOptions(
 describe('sizeOf', () => {
   it('computes lengths and calc() expressions at a 16px root', () => {
     expect(sizeOf('0 0 #0000', 'box-shadow')).toBe(0);
+    expect(sizeOf('0 0 0 0 #0000', 'box-shadow')).toBe(0);
     expect(sizeOf('none', 'filter')).toBe(0);
     expect(sizeOf('1px', 'padding')).toBe(1);
+    for (const [value, px] of [
+      ['12.5px', 12.5],
+      ['.5rem', 8],
+      ['.25rem', 4],
+      ['1e2px', 100],
+      ['1e-2rem', 0.16],
+      ['1e+10px', 1e10],
+      ['1REM', 16]
+    ] as const) {
+      expect(sizeOf(value, 'padding')).toBeCloseTo(px);
+    }
     expect(sizeOf('-0.05em', 'letter-spacing')).toBeCloseTo(-0.8);
     expect(sizeOf('calc(0.25rem * 4)', 'padding')).toBe(16);
+    expect(sizeOf('calc( 1rem * 2 )', 'font-size')).toBe(32);
+    expect(sizeOf('calc(1rem / 2)', 'font-size')).toBe(8);
     expect(sizeOf('calc(infinity * 1px)', 'border-radius')).toBe(Infinity);
+    expect(sizeOf('calc(+Infinity * 1px)', 'border-radius')).toBe(Infinity);
+    expect(sizeOf('calc(-infinity * 1px)', 'padding')).toBe(-Infinity);
     expect(sizeOf('calc(0.625rem - 4px)', 'border-radius')).toBe(6);
     expect(sizeOf('calc(1rem + 2px * 3 - -4px / 2)', 'width')).toBe(24);
     expect(sizeOf('1.5', 'line-height')).toBe(24);
+    expect(sizeOf('+1.5', 'line-height')).toBe(24);
+    expect(sizeOf('+40%', 'opacity')).toBe(0.4);
     expect(sizeOf('700', 'font-weight')).toBe(700);
   });
 
@@ -613,6 +736,14 @@ describe('sizeOf', () => {
       'calc(1 / 2 * 100%)',
       'calc(var(--x) * 2)',
       '0 1px 2px red',
+      '0 1px 2px red, 0 0 #0000',
+      '0 0 #0000, 0 1px 2px red',
+      '10px / 5px',
+      '1px calc(1rem * 2)',
+      'calc(1rem * 2) 1px',
+      'InfinityPro',
+      'TheInfinity',
+      'calc(1rem ** 2)',
       'calc(1rem -4px)',
       'calc(1rem-4px)',
       'calc(1rem - 50%)'
@@ -708,6 +839,29 @@ describe('hoistImports', () => {
     expect(hoistImports(css)).toBe(css);
   });
 
+  it.each([
+    '@import "https://fonts.example/css2?family=Inter:wght@400;700";',
+    "@import 'https://fonts.example/css2?family=Inter:wght@400;700';",
+    '@import url("https://fonts.example/css2?family=Inter:wght@400;700");'
+  ])('moves an import whose URL has a semicolon as a whole: %s', (statement) => {
+    expect(hoistImports(`.x{top:0}${statement}`)).toBe(`${statement}\n.x{top:0}`);
+  });
+
+  it('moves an import that follows an unquoted URL with a brace', () => {
+    const rule = '.x{width:calc(var(--a) * 1);background:url(a}b)}';
+    expect(hoistImports(`${rule}@import url(c);`)).toBe(`@import url(c);\n${rule}`);
+  });
+
+  it('skips comments, an unclosed one too', () => {
+    const rule = "/*! don't edit */.x{--a:/* a *//* b */1;--b:calc(2px/* gap */* 2)}";
+    expect(hoistImports(`${rule}@import url(a);`)).toBe(`@import url(a);\n${rule}`);
+    expect(hoistImports('/*! a */\n/*! b */\n@layer theme, base;\n@import url(a) layer(y);.x{top:0}')).toBe(
+      '/*! a */\n/*! b */\n@layer theme, base;\n@import url(a) layer(y);\n.x{top:0}'
+    );
+    const unclosed = '.x{--a:1 /* open;\n}';
+    expect(hoistImports(unclosed)).toBe(unclosed);
+  });
+
   it('leaves statements in blocks, strings, comments and url() alone', () => {
     const css =
       '/* @import "a"; */@layer l{@import url(b);}.c{content:"@import \\"d\\";";background:url(data:x;@import "e";)}';
@@ -736,12 +890,43 @@ describe('rootVariables', () => {
     ).toEqual({ '--a': '1', '--b': '2', '--e': '5' });
   });
 
+  it("reads Tailwind's theme rule, not the project's, for the theme only", () => {
+    expect(rootVariables(':root{--a:1}\n:root, :host{--a:2}\n:root, :host{--a:3}', true)).toEqual({ '--a': '2' });
+  });
+
+  it('reads the variables that follow strings, comments and parentheses', () => {
+    for (const value of [`'"'`, `'('`, String.raw`"\""`]) {
+      expect(rootVariables(`.x{content:${value};}:root{--a:1;}`)).toEqual({ '--a': '1' });
+    }
+    expect(rootVariables(':root{--a:/* a *//* b */1;--b:2}')).toEqual({ '--a': '1', '--b': '2' });
+    expect(rootVariables(':root{--a:1;}.x{--b:1 /* open;\n}')).toEqual({ '--a': '1' });
+    expect(
+      rootVariables(
+        ':root{--a:calc(var(--s) * 2);--b:if(style(--s: a): red; else: blue);--c:url(data:image/png;base64,xyz);--d:1}'
+      )
+    ).toEqual({
+      '--a': 'calc(var(--s) * 2)',
+      '--b': 'if(style(--s: a): red; else: blue)',
+      '--c': 'url(data:image/png;base64,xyz)',
+      '--d': '1'
+    });
+  });
+
+  it('drops !important at the end of a value only', () => {
+    expect(rootVariables(':root{--a:red ! important;--b:red !IMPORTANT;--c:"Do !important things"}')).toEqual({
+      '--a': 'red',
+      '--b': 'red',
+      '--c': '"Do !important things"'
+    });
+  });
+
   it('keeps the variable of the rule that wins the cascade layers', () => {
     // the statement orders the layers, whatever order their blocks come in
     expect(rootVariables('@layer a, b;\n@layer b{:root{--x:1}}\n@layer a{:root{--x:2}}')).toEqual({ '--x': '1' });
     // a layer is ordered where it first appears
     expect(rootVariables('@layer b{:root{--x:1}}\n@layer a, b;\n@layer a{:root{--x:2}}')).toEqual({ '--x': '2' });
     expect(rootVariables(':root{--x:1}\n@layer a{:root{--x:2}}')).toEqual({ '--x': '1' });
+    expect(rootVariables(':root{--x:1}\n@layer{:root{--x:2}}')).toEqual({ '--x': '1' });
     expect(rootVariables('@layer a{:root{--x:1}}\n@layer a{:root{--x:2}}')).toEqual({ '--x': '2' });
     // a layer's own rules beat its sublayers, and a sublayer is ordered with its parent
     expect(rootVariables('@layer a{:root{--x:1}@layer y{:root{--x:2}}}')).toEqual({ '--x': '1' });
@@ -749,6 +934,9 @@ describe('rootVariables', () => {
       '--x': '2'
     });
     expect(rootVariables('@layer a{@layer y, z;}\n@layer a.z{:root{--x:1}}\n@layer a.y{:root{--x:2}}')).toEqual({
+      '--x': '1'
+    });
+    expect(rootVariables('@layer a.y, a.z, b.z, b.y;\n@layer b.y{:root{--x:1}}\n@layer b.z{:root{--x:2}}')).toEqual({
       '--x': '1'
     });
     // each anonymous layer is a layer of its own, after those before it
@@ -760,12 +948,25 @@ describe('rootVariables', () => {
     expect(
       rootVariables('@media print{@layer b;}\n@layer a, b;\n@layer b{:root{--x:1}}\n@layer a{:root{--x:2}}')
     ).toEqual({ '--x': '1' });
-    // an `@import` with a layer declares it where it stands (Tailwind keeps an `@import url()` as written)
+    // a declaration or another at-rule declares no layer
     expect(
       rootVariables(
-        '@import url(x.css) layer(foo);\n@layer bar, foo;\n@layer foo{:root{--x:1}}\n@layer bar{:root{--x:2}}'
+        '.x{--bg: b;content:"@layer y, b, z";}\n@media print{.x{top:0}}\n@layer a, b, c, print;\n' +
+          '@layer b{:root{--x:1}}\n@layer a{:root{--x:2}}\n@layer print{:root{--y:1}}\n@layer c{:root{--y:2}}'
       )
-    ).toEqual({ '--x': '2' });
+    ).toEqual({ '--x': '1', '--y': '1' });
+    // an `@import` with a layer declares it where it stands (Tailwind keeps an `@import url()` as written)
+    for (const statement of [
+      '@import url(x.css) layer(foo);',
+      '@import url(x.css)\tlayer(foo);',
+      '@import "https://x/a.css" layer(foo);',
+      "@import 'https://x/a.css' layer(foo);"
+    ]) {
+      expect(
+        rootVariables(`${statement}\n@layer bar, foo;\n@layer foo{:root{--x:1}}\n@layer bar{:root{--x:2}}`)
+      ).toEqual({ '--x': '2' });
+    }
+    expect(rootVariables('@import url(x.css) layer;\n:root{--x:1}')).toEqual({ '--x': '1' });
     expect(
       rootVariables(
         '@import url(x.css) layer(foo) print;\n@layer bar, foo;\n@layer foo{:root{--x:1}}\n@layer bar{:root{--x:2}}'
@@ -787,11 +988,28 @@ describe('rootVariables', () => {
 
   it('reads variables from a rule whose selector list includes the root', () => {
     expect(rootVariables(':root,[data-theme="light"]{--a:1}\n.x,.y{--c:3}')).toEqual({ '--a': '1' });
+    for (const selector of [
+      '[data-theme="light"], :root',
+      '[data-theme=light], :root',
+      '.light, :root, .z',
+      '[data-e=":)"], :root',
+      "[data-e=':)'], :root",
+      ':host'
+    ]) {
+      expect(rootVariables(`${selector}{--a:1}`), selector).toEqual({ '--a': '1' });
+    }
+    expect(rootVariables('.x\\,html{--a:1}')).toEqual({});
     // names are unescaped, as `theme.entries()` gives them
-    expect(rootVariables(':root{--d\\.e:4;--f\\2d g:5;--h\\2e 5:6}')).toEqual({
+    expect(
+      rootVariables(':root{--d\\.e:4;--f\\2d g:5;--h\\2e 5:6;--i\\2Dj:7;--k\\.l\\.m:8;--\\1f600:9;--\\1f601:10}')
+    ).toEqual({
       '--d.e': '4',
       '--f-g': '5',
-      '--h.5': '6'
+      '--h.5': '6',
+      '--i-j': '7',
+      '--k.l.m': '8',
+      '--\u{1f600}': '9',
+      '--\u{1f601}': '10'
     });
   });
 });
@@ -800,6 +1018,7 @@ describe('resolveValue', () => {
   it('resolves var() chains and survives cycles', () => {
     expect(resolveValue('var(--a)', { '--a': 'var(--b)', '--b': 'red' })).toBe('red');
     expect(resolveValue('calc(var(--s) * 4)', { '--s': '0.25rem' })).toBe('calc(0.25rem * 4)');
+    expect(resolveValue('var( --a ) var(--a , blue)', { '--a': 'red' })).toBe('red red');
     expect(resolveValue('var(--x)', { '--x': 'var(--x)' })).toBe('var(--x)');
   });
 
@@ -810,7 +1029,9 @@ describe('resolveValue', () => {
     expect(resolveValue('var(--a, var(--b, red))', {})).toBe('red');
     expect(resolveValue('var(--a, var(--b, red))', { '--b': 'blue' })).toBe('blue');
     expect(resolveValue('var(--a, calc(var(--s) * 2))', { '--s': '1px' })).toBe('calc(1px * 2)');
+    expect(resolveValue('calc(var(--a, 2px) * 2)', {})).toBe('calc(2px * 2)');
     expect(resolveValue('blur(2px) var(--tw-blur,) var(--tw-x, )', {})).toBe('blur(2px)');
+    expect(resolveValue('0 1px var(--e,) red', {})).toBe('0 1px red');
     expect(resolveValue('var(--x, 1px)', { '--x': 'var(--x)' })).toBe('var(--x)');
   });
 

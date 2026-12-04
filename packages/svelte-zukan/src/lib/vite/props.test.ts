@@ -7,6 +7,10 @@ import { extractProps } from './props.js';
 
 const ts = (script: string, rest = '') => `<script lang="ts">\n${script}\n</script>\n${rest}`;
 
+const descriptionOf = (comment: string) =>
+  extractProps(ts(`  let { a }: {\n    /**${comment}*/\n    a: string;\n  } = $props();`), 'A.svelte')!.props[0]
+    .description;
+
 describe('extractProps', () => {
   it('reads a type literal: types, defaults, required, bindable and JSDoc', () => {
     const found = extractProps(
@@ -16,6 +20,8 @@ describe('extractProps', () => {
     size = 'md',
     value = $bindable(0),
     open = $bindable(),
+    items = makeItems(3),
+    'data-id': id = 'a',
     ...rest
   }: {
     /** the visible text */
@@ -26,6 +32,8 @@ describe('extractProps', () => {
     size?: 'sm' | 'md' | 'lg';
     value?: number;
     open?: boolean;
+    items?: string[];
+    'data-id'?: string;
     onclick?(event: MouseEvent): void;
   } = $props();`),
       'A.svelte'
@@ -53,6 +61,15 @@ describe('extractProps', () => {
         { name: 'value', type: 'number', default: '0', required: false, bindable: true, description: null },
         { name: 'open', type: 'boolean', default: null, required: false, bindable: true, description: null },
         {
+          name: 'items',
+          type: 'string[]',
+          default: 'makeItems(3)',
+          required: false,
+          bindable: false,
+          description: null
+        },
+        { name: 'data-id', type: 'string', default: "'a'", required: false, bindable: false, description: null },
+        {
           name: 'onclick',
           type: 'onclick?(event: MouseEvent): void',
           default: null,
@@ -65,11 +82,12 @@ describe('extractProps', () => {
   });
 
   it('shows raw HTML in JSDoc as text and resolves {@link} tags', () => {
-    const description = (comment: string) =>
-      extractProps(ts(`  let { a }: {\n    /** ${comment} */\n    a: string;\n  } = $props();`), 'A.svelte')!.props[0]
-        .description;
+    const description = (comment: string) => descriptionOf(` ${comment} `);
     expect(description('a <div> & <img src=x onerror=alert(1)> **b**')).toBe(
       'a &lt;div&gt; &amp; &lt;img src=x onerror=alert(1)&gt; <strong>b</strong>'
+    );
+    expect(description('<a href="?a=1&b=2&copy=3"> <!-- x < y < z > y -->')).toBe(
+      '&lt;a href="?a=1&amp;b=2&amp;copy=3"&gt; &lt;!-- x &lt; y &lt; z &gt; y --&gt;'
     );
     // marked leaves the text after `<pre>` unescaped, as it would be inside a raw HTML block
     expect(description('<pre><img src=x onerror=alert(1) **x**</pre>')).toBe(
@@ -78,12 +96,19 @@ describe('extractProps', () => {
     expect(description('see {@link Foo}, {@link Foo.bar the bar}, {@linkcode Baz|baz} and {@linkplain Qux}')).toBe(
       'see <code>Foo</code>, the bar, <code>baz</code> and Qux'
     );
+    expect(description('{@link  Foo}, {@link Foo | the foo}, {@link Foo the foo }.')).toBe(
+      '<code>Foo</code>, the foo, the foo.'
+    );
     expect(description('{@link https://example.com/docs MDN} or {@link https://example.com}')).toBe(
       '<a href="https://example.com/docs">MDN</a> or <a href="https://example.com">https://example.com</a>'
+    );
+    expect(description('{@link http://example.com} or {@link HTTPS://example.com}')).toBe(
+      '<a href="http://example.com">http://example.com</a> or <a href="HTTPS://example.com">HTTPS://example.com</a>'
     );
     expect(description('{@link javascript://%0aalert(1) click} {@link file:///etc/passwd}')).toBe(
       'click <code>file:///etc/passwd</code>'
     );
+    expect(description('{@link javascript:alert(1)//https://example.com click}')).toBe('click');
     expect(description('**Deprecated**: use b')).toBe('<strong>Deprecated</strong>: use b');
     expect(description('* text @deprecated')).toBe('text @deprecated');
     expect(description('* @deprecated')).toBe(null);
@@ -118,9 +143,9 @@ describe('extractProps', () => {
       ['ref', 'HTMLElement | null']
     ]);
     const iface = extractProps(
-      ts(`  interface Base<V> { value?: V; pick?: <V>(v: V) => V }
+      ts(`  interface Base<V> { value?: V; pick?: <V>(v: V) => V; each?: <U>(v: V, u: U) => void }
   interface ListProps<T, K = keyof T> extends Base<T | null> { items: T[]; key?: K; map?: Record<string, T> }
-  let { items, key, map, value, pick }: ListProps<string> = $props();`),
+  let { items, key, map, value, pick, each }: ListProps<string> = $props();`),
       'H.svelte'
     );
     expect(iface?.typeName).toBeNull();
@@ -129,7 +154,8 @@ describe('extractProps', () => {
       ['key', 'keyof string'],
       ['map', 'Record<string, string>'],
       ['value', 'string | null'],
-      ['pick', '<V>(v: V) => V']
+      ['pick', '<V>(v: V) => V'],
+      ['each', '<U>(v: string | null, u: U) => void']
     ]);
     const union = extractProps(
       ts(`  interface ListProps<T> { items: T[]; map?: Record<string, T> }
@@ -193,6 +219,7 @@ describe('extractProps', () => {
     // invalid, but typed while editing
     expect(typesOf('  type P<T = T> = { v?: T };\n  let { v }: P = $props();')).toEqual([['v', 'T']]);
     expect(typesOf('  interface P<T = U, U = T> { v?: T }\n  let { v }: P = $props();')).toEqual([['v', 'U']]);
+    expect(typesOf('  type P<T> = { v?: T };\n  let { v }: P = $props();')).toEqual([['v', 'T']]);
 
     const check = '  type P<T> = { v?: T extends string ? 1 : 2 };\n';
     expect(typesOf(`${check}  let { v }: P<() => void> = $props();`)).toEqual([
@@ -204,6 +231,20 @@ describe('extractProps', () => {
     expect(
       typesOf(`  type P<T> = { v?: 1 extends T ? 1 : 2 };\n  let { v }: P<number extends 1 ? 'a' : 'b'> = $props();`)
     ).toEqual([['v', "1 extends (number extends 1 ? 'a' : 'b') ? 1 : 2"]]);
+  });
+
+  it.each([
+    ['T | null', "'x' | 'y'", "'x' | 'y' | null"],
+    ['T', '() => void', '() => void'],
+    ['1 extends 2 ? T : 3', '() => void', '1 extends 2 ? () => void : 3'],
+    ['1 extends 2 ? T : 3', 'A extends B ? 1 : 2', '1 extends 2 ? A extends B ? 1 : 2 : 3'],
+    ['1 extends T ? 1 : 2', 'string', '1 extends string ? 1 : 2']
+  ])('puts a type argument without parentheses where it needs none: `%s` of `%s`', (type, argument, expected) => {
+    const found = extractProps(
+      ts(`  type P<T> = { v?: ${type} };\n  let { v }: P<${argument}> = $props();`),
+      'P.svelte'
+    );
+    expect(found?.props[0].type).toBe(expected);
   });
 
   it("lists a name declared twice once: the interface's own member, or the first side of an intersection", () => {
@@ -323,13 +364,14 @@ describe('extractProps', () => {
     expect(extractProps(source, 'S.svelte')?.props[0].type).toBe('number');
   });
 
-  it('collapses whitespace outside strings only and drops line comments', () => {
+  it('collapses whitespace outside strings only and drops comments', () => {
     const found = extractProps(
       ts(`  let { a = 'x   y', b = \`x
-    y\`, onpick, size = // fallback
+    y\`, c = '\\n  ', onpick, size = // fallback
     'md' }: {
     a?: 'x   y' | "p  q";
     b?: string;
+    c?: string /* the indentation */ | number;
     onpick: (
       // the picked item
       item: string
@@ -341,9 +383,15 @@ describe('extractProps', () => {
     expect(found?.props.map((p) => [p.name, p.type, p.default])).toEqual([
       ['a', `'x   y' | "p  q"`, "'x   y'"],
       ['b', 'string', '`x\n    y`'],
+      ['c', 'string | number', "'\\n  '"],
       ['onpick', '( item: string ) => void', null],
       ['size', 'string', "'md'"]
     ]);
+  });
+
+  it('shows a mapped type as written', () => {
+    const found = extractProps(ts("  let { a }: { a?: { [K in 'x' | 'y']?: string } } = $props();"), 'M.svelte');
+    expect(found?.props[0].type).toBe("{ [K in 'x' | 'y']?: string }");
   });
 
   it('keeps a regex literal as written', () => {
@@ -377,6 +425,11 @@ describe('extractProps', () => {
       'F.svelte'
     );
     expect(found?.props[0].default).toBe('(n: number) => {\n  const s = n.toFixed(2)\n  return `${s}\n  units`\n}');
+    const blank = extractProps(
+      ts('  let { run = () => {\n    a();\n \n    b();\n  } }: { run?: () => void } = $props();'),
+      'B.svelte'
+    );
+    expect(blank?.props[0].default).toBe('() => {\n  a();\n\n  b();\n}');
   });
 
   it('keeps the lines a string continued with a backslash goes on to in a block default', () => {
@@ -390,14 +443,18 @@ describe('extractProps', () => {
     expect(found?.props[0].default).toBe("() => {\n  return 'a\\\n  b'\n}");
   });
 
-  it('keeps import() after typeof', () => {
+  it('drops import() from a type, but not after typeof', () => {
     const found = extractProps(
       ts(
-        "  let { config, children }: { config?: typeof import('./config').default; children?: import('svelte').Snippet } = $props();"
+        "  let { config, children, icon }: { config?: typeof import('./config').default; children?: import('svelte').Snippet; icon?: import('svelte').Snippet | import('svelte').Component } = $props();"
       ),
       'C.svelte'
     );
-    expect(found?.props.map((p) => p.type)).toEqual(["typeof import('./config').default", 'Snippet']);
+    expect(found?.props.map((p) => p.type)).toEqual([
+      "typeof import('./config').default",
+      'Snippet',
+      'Snippet | Component'
+    ]);
   });
 
   it('merges the declarations of an interface declared twice', () => {
@@ -449,6 +506,11 @@ describe('extractProps', () => {
     expect(extractProps('<script lang="ts">\n  let {', 'H.svelte')).toBeNull();
   });
 
+  it('is not misled by another call before $props()', () => {
+    const found = extractProps(ts('  const id = createId();\n  let { a }: { a: string } = $props();'), 'C.svelte');
+    expect(found?.props.map((p) => [p.name, p.type])).toEqual([['a', 'string']]);
+  });
+
   it('handles CRLF and a preprocessed <style>', () => {
     const source = ts(
       '  let { a }: {\r\n    /** one\r\n     * two */\r\n    a: number;\r\n  } = $props();',
@@ -498,10 +560,18 @@ describe('extractProps', () => {
       & { a: 1 }
       & { b: 2 }
     )[];
+    nested?: Record<string, (
+      | 'x'
+      | 'y'
+    )[]>;
   } = $props();`),
       'A.svelte'
     )!;
-    expect(inner.props.map((p) => p.type)).toEqual(["'small' | 'medium'", '({ a: 1 } & { b: 2 })[]']);
+    expect(inner.props.map((p) => p.type)).toEqual([
+      "'small' | 'medium'",
+      '({ a: 1 } & { b: 2 })[]',
+      "Record<string, ('x' | 'y')[]>"
+    ]);
   });
 
   it('reads a JSDoc written on the line of the member before', () => {
@@ -519,6 +589,10 @@ describe('extractProps', () => {
       ['a', null],
       ['b', null]
     ]);
+    expect(descriptions('  let { a, b }: { a: string;/** b */b: number } = $props();')).toEqual([
+      ['a', null],
+      ['b', 'b']
+    ]);
     expect(descriptions('  let { /** a */ a, /** b */ b }: { a: string; b: number } = $props();')).toEqual([
       ['a', 'a'],
       ['b', 'b']
@@ -531,14 +605,26 @@ describe('extractProps', () => {
     ]);
   });
 
-  it('drops the language of a fenced code block in JSDoc', () => {
+  it('takes only a comment that starts with /** for a description', () => {
+    expect(descriptionOf(' the text ')).toBe('the text');
     const found = extractProps(
-      ts(
-        '  let { a }: {\n    /**\n     * use:\n     * ```svelte\n     * <A />\n     * ```\n     */\n    a: string;\n  } = $props();'
-      ),
+      ts('  let { a, b }: {\n    /* internal */\n    a: string;\n    //* note\n    b: string;\n  } = $props();'),
       'A.svelte'
     )!;
-    expect(found.props[0].description).toBe('use:\n<code>&lt;A /&gt;</code>');
+    expect(found.props.map((p) => p.description)).toEqual([null, null]);
+  });
+
+  it('drops the language of a fenced code block in JSDoc', () => {
+    const description = (...lines: string[]) => descriptionOf(`\n${lines.map((l) => `     * ${l}\n`).join('')}     `);
+    expect(description('use:', '```svelte', '<A />', '```')).toBe('use:\n<code>&lt;A /&gt;</code>');
+    expect(description('```js', 'x', '```', 'or', '```ts', 'y', '```')).toBe('<code>x</code>\nor\n<code>y</code>');
+    expect(description('- use:', '', '  ```svelte', '  <A />', '  ```')).not.toContain('svelte');
+    expect(description('````md', '```', 'x', '```', '````')).not.toContain('md');
+  });
+
+  it('keeps the text of a code span of three backticks in JSDoc', () => {
+    expect(descriptionOf(' use ```a``` here ')).toBe('use <code>a</code> here');
+    expect(descriptionOf(' ```a``` is code ')).toBe('<code>a</code> is code');
   });
 
   it.each([
@@ -589,6 +675,11 @@ describe('extractProps', () => {
         '  let { a }: {\n    a: {\n      x: string // the x\n      y: {\n        z: 1\n      }\n      w: 2\n    }\n  } = $props()'
       )
     ).toBe('{ x: string; y: { z: 1 }; w: 2 }');
+    expect(
+      typeOf(
+        '  let { a }: {\n    a: {\n      x: {\n        y: 1\n        z: 2\n      }\n      w: 3\n    }\n  } = $props()'
+      )
+    ).toBe('{ x: { y: 1; z: 2 }; w: 3 }');
     expect(typeOf('  let { a }: {\n    a: { x: string, y: number; z: boolean }\n  } = $props()')).toBe(
       '{ x: string, y: number; z: boolean }'
     );
@@ -614,13 +705,7 @@ describe('extractProps', () => {
   });
 
   it('reads an @ line in a JSDoc code block as code, and one outside it as a tag', () => {
-    const description = (...lines: string[]) =>
-      extractProps(
-        ts(
-          `  let { a }: {\n    /**\n${lines.map((l) => `     * ${l}\n`).join('')}     */\n    a: string;\n  } = $props();`
-        ),
-        'A.svelte'
-      )!.props[0].description;
+    const description = (...lines: string[]) => descriptionOf(`\n${lines.map((l) => `     * ${l}\n`).join('')}     `);
     expect(description('Styles:', '```css', '@media print { a {} }', '```', 'More text.')).toBe(
       'Styles:\n<code>@media print { a {} }</code>\nMore text.'
     );
@@ -637,13 +722,7 @@ describe('extractProps', () => {
   });
 
   it('reads an @ line in a code block in a JSDoc list as code, and one outside it as a tag', () => {
-    const description = (...lines: string[]) =>
-      extractProps(
-        ts(
-          `  let { a }: {\n    /**\n${lines.map((l) => `     * ${l}\n`).join('')}     */\n    a: string;\n  } = $props();`
-        ),
-        'A.svelte'
-      )!.props[0].description;
+    const description = (...lines: string[]) => descriptionOf(`\n${lines.map((l) => `     * ${l}\n`).join('')}     `);
     const list = ['Intro:', '', '- example:', '', '  ```css', '  @media print { a {} }', '  ```', ''];
     const kept = description(...list, 'More text.');
     expect(kept).toContain('@media print');
@@ -651,6 +730,9 @@ describe('extractProps', () => {
     const nested = description('- a', '  - b', '', '    ```', '    @media', '    ```', '', 'More text.');
     expect(nested).toContain('@media');
     expect(nested).toContain('More text.');
+    const second = description('- a', '- b:', '', '  ```css', '  @media print {}', '  ```', '', 'More text.');
+    expect(second).toContain('@media print');
+    expect(second).toContain('More text.');
     const tagged = description(...list, '@default 1');
     expect(tagged).toContain('@media print');
     expect(tagged).not.toContain('@default');
@@ -667,6 +749,50 @@ describe('extractProps', () => {
       'A.svelte'
     )!;
     expect(found.props[0].description).toBe('Text');
+  });
+
+  it.each([
+    ['no space after a star', '\n     * the size\n     *of it\n     *@default 1\n     ', 'the size\nof it'],
+    ['a blank line', '\n     * the size\n     *\n     * of it\n     ', 'the size\n\nof it'],
+    ['stars further in', '\n        * the size\n        * @default 1\n        ', 'the size'],
+    ['a star after spaces on its first line', '   * the size ', 'the size'],
+    ['a tab on its first line', '\t@default 1 ', null],
+    ['no stars and bold text', '\n    the **size** of it\n    ', 'the <strong>size</strong> of it'],
+    ['no stars and lines further in than the first', ' The size.\n\n          @default 1\n    ', 'The size.']
+  ])('reads a JSDoc comment with %s', (_, comment, expected) => {
+    expect(descriptionOf(comment)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'names Omit over keys it can not read',
+      "  import type { K } from './gone';\n  let { c }: Omit<{ a: 1; b: 2; c: 3 }, 'a' | K> = $props();",
+      "Omit<{ a: 1; b: 2; c: 3 }, 'a' | K>",
+      [['c', null]]
+    ],
+    ['does not name Omit of every member', "  let { a }: Omit<{ a: 1 }, 'a'> = $props();", null, [['a', null]]],
+    [
+      'reads an interface again beside Omit of it',
+      "  interface A { x: 1; y: 2 }\n  let { x }: Omit<A, 'x'> & A = $props();",
+      null,
+      [
+        ['y', '2'],
+        ['x', '1']
+      ]
+    ],
+    [
+      "reads the component's own Pick as declared",
+      "  type Pick<T, K> = { first: T; second: K };\n  let { first }: Pick<{ a: 1 }, 'a'> = $props();",
+      null,
+      [
+        ['first', '{ a: 1 }'],
+        ['second', "'a'"]
+      ]
+    ]
+  ])('%s', (_, script, typeName, props) => {
+    const found = extractProps(ts(script), 'O.svelte')!;
+    expect(found.typeName).toBe(typeName);
+    expect(found.props.map((p) => [p.name, p.type])).toEqual(props);
   });
 
   it('does not take a <style> in an attribute for a style block', () => {
@@ -730,13 +856,14 @@ describe('extractProps with imported types', () => {
     ]);
   });
 
-  it('names what it can not read: a package type, a missing file, a broken file', () => {
+  it('names what it can not read: a package type or manifest, a missing file, a broken file, an empty path', () => {
     const broken = write('lib/broken.ts', 'export type Broken = {');
+    write('node_modules/half/package.json', '');
     const file = component(
-      "  import type { HTMLButtonAttributes } from 'svelte/elements';\n  import type { Gone } from './gone';\n  import type { Broken } from './broken';\n  let { a }: HTMLButtonAttributes & Gone & Broken = $props();"
+      "  import type { HTMLButtonAttributes } from 'svelte/elements';\n  import type { Gone } from './gone';\n  import type { Broken } from './broken';\n  import type { Half } from 'half';\n  import type { Empty } from '';\n  let { a }: HTMLButtonAttributes & Gone & Broken & Half & Empty = $props();"
     );
     const found = read(file)!;
-    expect(found.typeName).toBe('HTMLButtonAttributes, Gone, Broken');
+    expect(found.typeName).toBe('HTMLButtonAttributes, Gone, Broken, Half, Empty');
     expect(found.props.map((p) => p.name)).toEqual(['a']);
     // fixing the broken file or creating the missing one refreshes the props
     expect(found.files.sort()).toEqual(
@@ -745,11 +872,14 @@ describe('extractProps with imported types', () => {
   });
 
   it('reads a .ts file with </script> in a comment or a string', () => {
-    write('lib/types.ts', "/** wraps in `</script>` */\nexport type Props = { a: string; b?: '</SCRIPT>' };\n");
+    write(
+      'lib/types.ts',
+      "/** wraps in `</script>` */\nexport type Props = { a: string; b?: '</script>' | '</SCRIPT>' };\n"
+    );
     const file = component("  import type { Props } from './types';\n  let { a, b }: Props = $props();");
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
       ['a', 'string'],
-      ['b', "'</SCRIPT>'"]
+      ['b', "'</script>' | '</SCRIPT>'"]
     ]);
   });
 
@@ -841,6 +971,8 @@ export default Section;
     expect(found.files.sort()).toEqual(
       ['types.ts', 'types.d.ts', 'types/index.ts', 'types/index.d.ts'].map((f) => `${tmp}/lib/${f}`).sort()
     );
+    const slash = component("  import type { Props } from './types/';\n  let { size }: Props = $props();");
+    expect(read(slash)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
   });
 
   it("follows '.' and '..' to the index of the folder, not a file next to it", () => {
@@ -956,6 +1088,14 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     expect(found.files).toEqual([types]);
   });
 
+  it('reports the declared types of a workspace package before they are built', () => {
+    write('packages/ui/package.json', JSON.stringify({ name: 'ui', types: './dist/index.d.ts' }));
+    mkdirSync(join(tmp, 'node_modules'));
+    symlinkSync(join(tmp, 'packages/ui'), join(tmp, 'node_modules/ui'), 'junction');
+    const file = component("  import type { Props } from 'ui';\n  let { size }: Props = $props();");
+    expect(read(file)!.files).toEqual([`${tmp}/packages/ui/dist/index.d.ts`]);
+  });
+
   it("takes a package's required member over the component's optional one, in the component's place", () => {
     write('node_modules/plain/package.json', JSON.stringify({ types: './index.d.ts' }));
     write('node_modules/plain/index.d.ts', 'export type Props = { /** the size */ size: number; hidden: string };\n');
@@ -1004,6 +1144,7 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
       ['size', 'number', null],
       ['gap', null, 'the space between']
     ]);
+    expect(found.files).toEqual([]);
   });
 
   it('reads the declaration file next to a JavaScript entry of exports, as TypeScript does', () => {
@@ -1017,6 +1158,40 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
       ['open', 'boolean'],
       ['count', 'number']
+    ]);
+  });
+
+  it.each([
+    ['only conditions', { types: './index.d.ts', default: './index.js' }],
+    ['null', null]
+  ])('reads the types of a package whose exports are %s', (_, exports) => {
+    write('node_modules/plain/package.json', JSON.stringify({ exports, types: './index.d.ts' }));
+    write('node_modules/plain/index.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain';\n  let { size }: Props = $props();");
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
+  });
+
+  it('does not read a file of a package that its exports leave out', () => {
+    write('node_modules/plain/package.json', JSON.stringify({ exports: { '.': './index.d.ts' } }));
+    write('node_modules/plain/hidden.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain/hidden';\n  let { size }: Props = $props();");
+    const found = read(file)!;
+    expect(found.typeName).toBe('Props');
+    expect(found.props.map((p) => [p.name, p.type])).toEqual([['size', null]]);
+  });
+
+  it('reads a package whose name ends in .js', () => {
+    write('node_modules/chart.js/package.json', JSON.stringify({ types: './dist/index.d.ts' }));
+    write('node_modules/chart.js/dist/index.d.ts', "export * from './types';\n");
+    write('node_modules/chart.js/dist/types.d.ts', 'export type ChartProps = { width?: number };\n');
+    write('node_modules/map.js/package.json', '{}');
+    write('node_modules/map.js/index.d.ts', 'export type MapProps = { zoom?: number };\n');
+    const file = component(
+      "  import type { ChartProps } from 'chart.js';\n  import type { MapProps } from 'map.js';\n  let { width, zoom }: ChartProps & MapProps = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
+      ['width', 'number'],
+      ['zoom', 'number']
     ]);
   });
 
@@ -1036,6 +1211,28 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
       ['padded', 'boolean'],
       ['label', 'string']
+    ]);
+  });
+
+  it('takes an exact entry of exports over a pattern, and the longest pattern that matches', () => {
+    write(
+      'node_modules/kit/package.json',
+      JSON.stringify({
+        exports: { './props': './own.d.ts', './icons/*': './icons/*.d.ts', './*': './dist/*.d.ts' }
+      })
+    );
+    write('node_modules/kit/own.d.ts', 'export type Own = { own?: string };\n');
+    write('node_modules/kit/dist/props.d.ts', 'export type Own = { own?: never };\n');
+    write('node_modules/kit/icons/x.d.ts', 'export type Icon = { icon?: string };\n');
+    write('node_modules/kit/dist/icons/x.d.ts', 'export type Icon = { icon?: never };\n');
+    write('node_modules/kit/dist/buttons/props.d.ts', 'export type Button = { button?: string };\n');
+    const file = component(
+      "  import type { Own } from 'kit/props';\n  import type { Icon } from 'kit/icons/x';\n  import type { Button } from 'kit/buttons/props';\n  let { own, icon, button }: Own & Icon & Button = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
+      ['own', 'string'],
+      ['icon', 'string'],
+      ['button', 'string']
     ]);
   });
 
@@ -1066,9 +1263,13 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     write('lib/private.ts', 'export type Props = { wrong: string };\n');
     write('lib/first.ts', "import type { Props } from './private';\nexport type First = Props & { first: boolean };\n");
     write('lib/second.ts', 'export type Props = { right: string };\n');
-    write('lib/types/index.ts', "export * from '../first';\nexport * from '../second';\n");
+    write('lib/other.ts', 'export type Other = { other: string };\nexport type Props = { wrong: string };\n');
+    write(
+      'lib/types/index.ts',
+      "export type { Other } from '../other';\nexport * from '../first';\nexport * from '../second';\n"
+    );
     const file = component("  import type { Props } from './types';\n  let { right }: Props = $props();");
-    expect(read(file)!.props.map((p) => p.name)).toEqual(['right']);
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['right', 'string']]);
   });
 
   it('takes through `export *` a component the file declares', () => {
@@ -1081,6 +1282,18 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
       "  import type { ComponentProps } from 'svelte';\n  import { Button } from './lib';\n  let { label }: ComponentProps<typeof Button> = $props();"
     );
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['label', 'string']]);
+  });
+
+  it('follows imports seven files deep, `export * as` included, and no further', () => {
+    for (let i = 1; i < 8; i++) write(`lib/t${i}.ts`, `export type { Props } from './t${i + 1}';\n`);
+    write('lib/t8.ts', 'export type Props = { a: string };\n');
+    write('lib/ns.ts', "export * as Far from './t2';\nexport * as Near from './t3';\n");
+    const typeName = (from: string, name: string, type = name) =>
+      read(component(`  import type { ${name} } from '${from}';\n  let { a }: ${type} = $props();`))!.typeName;
+    expect(typeName('./t2', 'Props')).toBeNull();
+    expect(typeName('./t1', 'Props')).toBe('Props');
+    expect(typeName('./ns', 'Near', 'Near.Props')).toBeNull();
+    expect(typeName('./ns', 'Far', 'Far.Props')).toBe('Far.Props');
   });
 
   it('reads @types/<name> for a package without types of its own, installed or not', () => {
@@ -1275,11 +1488,18 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     it('uses the nearest package.json, and names a type it does not map', () => {
       write('package.json', lib);
       write('src/lib/types.ts', 'export type Props = { outer: string };\n');
-      write('lib/package.json', '{}');
       const file = component("  import type { Props } from '#lib/types.js';\n  let { a }: Props = $props();");
-      const found = read(file)!;
-      expect(found.typeName).toBe('Props');
-      expect(found.props.map((p) => [p.name, p.type])).toEqual([['a', null]]);
+      for (const manifest of ['{}', '{ "imports": null }']) {
+        write('lib/package.json', manifest);
+        const found = read(file)!;
+        expect(found.typeName).toBe('Props');
+        expect(found.props.map((p) => [p.name, p.type])).toEqual([['a', null]]);
+      }
+    });
+
+    it('names a type when there is no package.json', () => {
+      const file = component("  import type { Props } from '#lib/types.js';\n  let { a }: Props = $props();");
+      expect(read(file)!.typeName).toBe('Props');
     });
 
     it('gives way to an alias of the same name', () => {
@@ -1500,16 +1720,22 @@ export type Without<T, U> = Omit<T, keyof U>;
       ]);
     });
 
-    it('names any other', () => {
-      const found = conditional('T extends string ? { b: 1 } : T');
-      expect(found.typeName).toBe('Own extends string ? { b: 1 } : Own');
+    it.each([
+      'T extends string ? { b: 1 } : T',
+      "T extends string ? Omit<T, 'child'> : { b: 1 }",
+      "T extends string ? Omit<{ b: 1 }, 'child'> : T",
+      "T extends string ? Pick<T, 'a'> : T",
+      'keyof T extends string ? Own : T'
+    ])('names any other: %s', (type) => {
+      const found = conditional(type);
+      expect(found.typeName).toBe(type.replaceAll('T', 'Own'));
       expect(found.props.map((p) => p.type)).toEqual([null, null]);
     });
   });
 
   it('reads `Omit` with `keyof` of a type of the project, and names it when that type can not be read in full', () => {
     const file = component(
-      '  type Base = { a: string; b: number };\n  type Own = { a: 1 };\n  let { b }: Omit<Base, keyof Own> = $props();'
+      '  type Base = { a: string; b: number };\n  type Own = { a: 1; [key: `data-${string}`]: unknown };\n  let { b }: Omit<Base, keyof Own> = $props();'
     );
     const found = read(file)!;
     expect(found.typeName).toBeNull();
@@ -1631,14 +1857,32 @@ export type Without<T, U> = Omit<T, keyof U>;
     expect(found.files).toContain(field);
   });
 
+  it('reads `typeof X` as the props of X only in ComponentProps, and only when X has a component type', () => {
+    write('lib/Field.svelte', ts('  let { label }: { label: string } = $props();'));
+    write('lib/made.ts', 'export const Made = make();\n');
+    const found = read(
+      component(
+        "  import type { ComponentEvents, ComponentProps } from 'svelte';\n  import Field from './Field.svelte';\n  import { Made } from './made';\n  type Own<T> = { own: T };\n  let { label }: Own<typeof Field> & ComponentEvents<typeof Field> & ComponentProps<typeof Made> = $props();"
+      )
+    )!;
+    expect(found.typeName).toBe('ComponentEvents<typeof Field>, ComponentProps<typeof Made>');
+    expect(found.props.map((p) => [p.name, p.type])).toEqual([
+      ['own', 'typeof Field'],
+      ['label', null]
+    ]);
+  });
+
   it('stops at types that refer to each other', () => {
     write('lib/a.ts', "import type { B } from './b';\nexport type A = B & { a: number };\n");
     write('lib/b.ts', "import type { A } from './a';\nexport type B = A & { b: number };\n");
     const file = component("  import type { A } from './a';\n  let { a, b }: A = $props();");
-    expect(
-      read(file)!
-        .props.map((p) => p.name)
-        .sort()
-    ).toEqual(['a', 'b']);
+    const found = read(file)!;
+    expect(found.props.map((p) => p.name).sort()).toEqual(['a', 'b']);
+    expect(found.typeName).toBeNull();
+    const interfaces = extractProps(
+      ts('  interface A extends B { a: 1 }\n  interface B extends A { b: 1 }\n  let { a }: A = $props();'),
+      'I.svelte'
+    );
+    expect(interfaces?.props.map((p) => p.name)).toEqual(['a', 'b']);
   });
 });

@@ -18,6 +18,10 @@ describe('messages', () => {
     }
   });
 
+  it("gives catalog.json the page's English category titles", () => {
+    for (const { id, title } of CATEGORIES) expect(title).toBe(categoryTitles.en[id]);
+  });
+
   it('puts every category in exactly one group', () => {
     expect(categoryGroups.flatMap((g) => g.ids).sort()).toEqual(CATEGORIES.map((c) => c.id).sort());
   });

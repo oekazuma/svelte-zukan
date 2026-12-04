@@ -65,6 +65,13 @@ function fakeNode(root: string, names: string[]) {
   write(join(dir, 'index.mjs'), `export { ${names.join(', ')} } from ${JSON.stringify(pathToFileURL(real).href)};\n`);
 }
 
+/** a `tailwindcss` whose module is `code` */
+function fakeTailwind(root: string, version: string, code: string) {
+  const dir = join(root, 'node_modules/tailwindcss');
+  write(join(dir, 'package.json'), JSON.stringify({ name: 'tailwindcss', version, exports: { '.': './index.js' } }));
+  write(join(dir, 'index.js'), code);
+}
+
 describe('findTailwindEntries', () => {
   it('finds an entry that imports tailwindcss and one with only @theme', async () => {
     const { tmp, src } = fixture('@import "tailwindcss";', { tailwind: false });
@@ -73,6 +80,31 @@ describe('findTailwindEntries', () => {
     expect(await findTailwindEntries([src], noResolver)).toEqual(
       [`${tmp}/root/src/app.css`, `${tmp}/root/src/sub/theme.css`, `${tmp}/root/src/sub/utils.css`].map(normalizePath)
     );
+  });
+
+  it.each(['url("tailwindcss")', "url( 'tailwindcss/theme.css' )"])('finds an entry that imports %s', async (id) => {
+    const { src, entry } = fixture(`@import ${id};`, { tailwind: false });
+    expect(await findTailwindEntries([src], noResolver)).toEqual([entry]);
+  });
+
+  it('lists the entries in path order, whatever the order of the directories', async () => {
+    const { tmp } = fixture('', { tailwind: false });
+    const files = ['a/a.css', 'z/z.css'].map((file) => normalizePath(join(tmp, file)));
+    for (const file of files) write(file, '@theme { --color-brand: red; }');
+    expect(await findTailwindEntries([join(tmp, 'z'), join(tmp, 'a')], noResolver)).toEqual(files);
+  });
+
+  it('accepts any white space after @import', async () => {
+    const { src, entry } = fixture('@import  "tailwindcss";', { tailwind: false });
+    write(join(src, 'crlf.css'), '@import "tailwindcss";\r\n@import\r\n"./theme.css";');
+    write(join(src, 'theme.css'), '@theme { --color-brand: red; }');
+    expect(await findTailwindEntries([src], noResolver)).toEqual([entry, normalizePath(join(src, 'crlf.css'))]);
+  });
+
+  it('ignores every comment, and one inside an @import', async () => {
+    const { src, entry } = fixture('@import /* Tailwind */ "tailwindcss";', { tailwind: false });
+    write(join(src, 'plain.css'), '/* a */ body {}\n/* @theme {} */ /* @import "tailwindcss"; */');
+    expect(await findTailwindEntries([src], noResolver)).toEqual([entry]);
   });
 
   it('treats a file imported by another entry as a partial', async () => {
@@ -164,11 +196,14 @@ describe('findTailwindEntries', () => {
     ]);
   });
 
-  it('still treats a file imported with theme(reference) as a partial, since its theme is part of the entry', async () => {
-    const { src } = fixture('@import "tailwindcss"; @import "./tokens.css" theme(reference);', { tailwind: false });
-    write(join(src, 'tokens.css'), '@theme { --color-a: red; }');
-    expect(await findTailwindEntries([src], noResolver)).toEqual([normalizePath(join(src, 'app.css'))]);
-  });
+  it.each(['theme(reference)', 'theme(reference static)', 'theme(static reference)'])(
+    'still treats a file imported with %s as a partial, since its theme is part of the entry',
+    async (params) => {
+      const { src } = fixture(`@import "tailwindcss"; @import "./tokens.css" ${params};`, { tailwind: false });
+      write(join(src, 'tokens.css'), '@theme { --color-a: red; }');
+      expect(await findTailwindEntries([src], noResolver)).toEqual([normalizePath(join(src, 'app.css'))]);
+    }
+  );
 
   describe('a plain CSS file that imports an entry', () => {
     const aggregator = () => {
@@ -373,6 +408,12 @@ describe('findTailwindEntries', () => {
         expect((await loadTailwind(root, [src], { css: resolver })).sources).toEqual([]);
       });
 
+      it('makes no entry from a file that is not named .css', async () => {
+        const { found, has } = aggregator('@import "../styles/tokens.pcss";', { 'styles/tokens.pcss': tokens });
+        expect(await found()).toEqual([]);
+        expect(await has()).toBe(false);
+      });
+
       it('makes no entry through a reference', async () => {
         const { found, has } = aggregator(
           [
@@ -492,15 +533,34 @@ describe('resolveTailwindNode', () => {
     expect(normalizePath(found!.tailwind)).toContain('tailwindcss');
   });
 
-  it('finds @tailwindcss/node through @tailwindcss/vite', async () => {
+  it.each(['vite', 'postcss', 'cli'])('finds @tailwindcss/node through @tailwindcss/%s', async (name) => {
     const { root, src } = fixture('@import "tailwindcss";', { tailwind: false });
     link('tailwindcss', root);
-    const vite = join(root, 'node_modules', '@tailwindcss', 'vite');
-    write(join(vite, 'package.json'), JSON.stringify({ name: '@tailwindcss/vite', version: '4.3.3' }));
-    link('@tailwindcss/node', vite);
+    const host = join(root, 'node_modules', '@tailwindcss', name);
+    write(join(host, 'package.json'), JSON.stringify({ name: `@tailwindcss/${name}`, version: '4.3.3' }));
+    link('@tailwindcss/node', host);
     const [s] = (await loadTailwind(root, [src])).sources;
     expect(s.error).toBeUndefined();
     expect(s.css).toContain('.bg-red-500');
+  });
+
+  it('finds packages linked from outside node_modules', () => {
+    const { tmp, root } = fixture('', { tailwind: false });
+    const linked = (name: string, dir: string, from: string) => {
+      write(join(dir, 'package.json'), JSON.stringify({ name, version: '4.2.0', exports: { '.': './index.js' } }));
+      write(join(dir, 'index.js'), '');
+      const at = join(from, 'node_modules', name);
+      mkdirSync(dirname(at), { recursive: true });
+      symlinkSync(dir, at, 'junction');
+    };
+    const [node, tailwind] = [join(tmp, 'work/node'), join(tmp, 'work/tw')];
+    linked('@tailwindcss/node', node, root);
+    linked('tailwindcss', tailwind, node);
+    expect(resolveTailwindNode([root])).toEqual({
+      node: join(node, 'index.js'),
+      tailwind: join(tailwind, 'index.js'),
+      version: '4.2.0'
+    });
   });
 });
 
@@ -613,6 +673,24 @@ describe('loadTailwind', () => {
     expect(classes).toContain('bg-red-500');
   });
 
+  it.each([
+    '@import "tailwindcss"',
+    '@import "tailwindcss/index"',
+    '@import "tailwindcss/theme.css" layer(theme); @tailwind utilities',
+    '@import "./theme.css"'
+  ])('makes the same sample of %s with and without a final semicolon', async (css) => {
+    const load = async (text: string) => {
+      const { root, src } = fixture(text);
+      write(join(src, 'theme.css'), '@theme { --color-brand-500: #ff3e00; }');
+      return (await loadTailwind(root, [src])).sources[0];
+    };
+    const [s, expected] = [await load(css), await load(`${css};`)];
+    expect(s.error).toBeUndefined();
+    expect(s.css).toContain('.bg-red-500');
+    expect(s.css).toBe(expected.css);
+    expect(s.variables).toEqual(expected.variables);
+  });
+
   it.each(['./base.css', './base'])('adds nothing to an entry whose import %s imports tailwindcss', async (id) => {
     const theme = '@theme { --color-brand-500: #ff3e00; }';
     const single = fixture(`@import "tailwindcss";\n${theme}`);
@@ -624,24 +702,37 @@ describe('loadTailwind', () => {
     const [s] = sources;
     expect(s.error).toBeUndefined();
     expect(s.css).toBe(expected.css);
+    expect(s.css.split('-webkit-text-size-adjust')).toHaveLength(2);
     expect(s.categories).toEqual(expected.categories);
   });
 
-  it('still adds tailwindcss to an entry whose import imports it only with url()', async () => {
-    const { root, src } = fixture('@import "./base.css";\n@theme { --color-brand-500: #ff3e00; }');
-    write(join(src, 'base.css'), '@import url("tailwindcss");');
+  it.each([
+    ['"./base.css"', 'url("tailwindcss")'],
+    ['url("./base.css")', '"tailwindcss"']
+  ])('still adds tailwindcss to an entry that imports %s, which imports %s', async (id, baseId) => {
+    const { root, src } = fixture(`@import ${id};\n@theme { --color-brand-500: #ff3e00; }`);
+    write(join(src, 'base.css'), `@import ${baseId};`);
     const [s] = (await loadTailwind(root, [src])).sources;
+    expect(s.file).toBe('src/app.css');
     expect(s.error).toBeUndefined();
     expect(s.css).toContain('.bg-brand-500');
+    expect(s.css).toContain('.bg-red-500');
   });
 
-  it('adds the utilities to the sample of an entry that imports only part of Tailwind', async () => {
-    const { root, src } = fixture('@import "tailwindcss/theme.css";\n@theme { --color-brand-500: #ff3e00; }');
-    const [s] = (await loadTailwind(root, [src])).sources;
-    expect(s.error).toBeUndefined();
-    expect(s.categories.find((c) => c.id === 'background-color')?.tokens.map((t) => t.class)).toContain('bg-brand-500');
-    expect(s.css).toContain('.bg-brand-500');
-  });
+  it.each(['', '@import "./tailwindcss/index.css";', '@import url("tailwindcss/utilities.css");'])(
+    'adds the utilities to the sample of an entry that imports only part of Tailwind: theme.css %s',
+    async (more) => {
+      const { root, src } = fixture(
+        `@import "tailwindcss/theme.css";\n${more}\n@theme { --color-brand-500: #ff3e00; }`
+      );
+      write(join(src, 'tailwindcss/index.css'), '.p { color: red; }');
+      const [s] = (await loadTailwind(root, [src])).sources;
+      expect(s.error).toBeUndefined();
+      const classes = s.categories.find((c) => c.id === 'background-color')?.tokens.map((t) => t.class);
+      expect(classes).toContain('bg-brand-500');
+      expect(s.css).toContain('.bg-brand-500');
+    }
+  );
 
   it('loads a TypeScript @plugin', async () => {
     const { root, src } = fixture('@import "tailwindcss";\n@plugin "./plugin.ts";');
@@ -665,12 +756,24 @@ describe('loadTailwind', () => {
     expect(watch).toContain(normalizePath(join(root, 'plugins/brand.js')));
   });
 
-  it('watches an extensionless relative @plugin that throws as the file Tailwind loads', async () => {
-    const { root, src } = fixture('@import "tailwindcss";\n@plugin "./plugin";');
-    write(join(src, 'plugin.ts'), 'throw new Error("boom");\n');
+  it('watches an imported stylesheet that Tailwind rejects', async () => {
+    const { root, src } = fixture('@import "tailwindcss";\n@import "./a.css";');
+    write(join(src, 'a.css'), '.a { @apply no-such-utility; }');
+    const { sources, watch } = await loadTailwind(root, [src]);
+    expect(sources[0].error).toContain('no-such-utility');
+    expect(watch).toContain(normalizePath(join(src, 'a.css')));
+  });
+
+  it.each([
+    ['@plugin', '.ts', 'throw new Error("boom");'],
+    ['@plugin', '.js', 'throw new Error("boom");'],
+    ['@config', '.json', 'boom']
+  ])('watches an extensionless relative %s that fails as the %s file Tailwind loads', async (rule, ext, code) => {
+    const { root, src } = fixture(`@import "tailwindcss";\n${rule} "./plugin";`);
+    write(join(src, `plugin${ext}`), `${code}\n`);
     const { sources, watch } = await loadTailwind(root, [src]);
     expect(sources[0].error).toContain('boom');
-    expect(watch).toContain(normalizePath(join(src, 'plugin.ts')));
+    expect(watch).toContain(normalizePath(join(src, `plugin${ext}`)));
     expect(watch).not.toContain(normalizePath(join(src, 'plugin')));
   });
 
@@ -702,17 +805,8 @@ describe('loadTailwind', () => {
 
   it('reports a 4.0.x Tailwind as too old', async () => {
     const { root, src } = fixture('@import "tailwindcss";', { tailwind: false });
-    const nm = join(root, 'node_modules');
-    write(
-      join(nm, 'tailwindcss/package.json'),
-      JSON.stringify({ name: 'tailwindcss', version: '4.0.17', exports: { '.': './index.js' } })
-    );
-    write(join(nm, 'tailwindcss/index.js'), 'module.exports = {};\n');
-    write(
-      join(nm, '@tailwindcss/node/package.json'),
-      JSON.stringify({ name: '@tailwindcss/node', version: '4.0.17', exports: { '.': './index.mjs' } })
-    );
-    write(join(nm, '@tailwindcss/node/index.mjs'), 'export {};\n');
+    fakeTailwind(root, '4.0.17', '');
+    fakeNode(root, []);
     const { sources } = await loadTailwind(root, [src]);
     expect(sources).toHaveLength(1);
     expect(sources[0]).toMatchObject({
@@ -722,6 +816,23 @@ describe('loadTailwind', () => {
       css: '',
       error: 'Tailwind CSS 4.0.17 is older than 4.1.0, the first version svelte-zukan supports'
     });
+  });
+
+  it.each(['4.1.0', '4.1.5', '5.0.0'])('does not report Tailwind %s as too old', async (version) => {
+    const { root, src } = fixture('@import "tailwindcss";', { tailwind: false });
+    fakeTailwind(root, version, '');
+    fakeNode(root, []);
+    const [s] = (await loadTailwind(root, [src])).sources;
+    expect(s.version).toBe(version);
+    expect(s.error).toContain('does not expose');
+  });
+
+  it('finds no Tailwind when the tailwindcss next to @tailwindcss/node is v3', async () => {
+    const { root, src } = fixture('@import "tailwindcss";', { tailwind: false });
+    fakeTailwind(root, '3.4.17', '');
+    fakeNode(root, []);
+    expect(await hasTailwind([src], root)).toBe(false);
+    expect((await loadTailwind(root, [src])).sources).toEqual([]);
   });
 
   it('watches relative imports outside the searched dirs', async () => {
@@ -740,6 +851,28 @@ describe('loadTailwind', () => {
     const [s] = (await loadTailwind(root, [src])).sources;
     expect(s.error).toMatch(/does not expose the design-system API/);
     expect(s.error).toContain(s.version);
+  });
+
+  it.each([
+    '__unstable__loadDesignSystem',
+    'system.theme',
+    'system.theme.entries',
+    'system.theme.prefix',
+    'system.getClassList',
+    'system.candidatesToCss'
+  ])("reports a tailwindcss without %s as the entry's error", async (member) => {
+    const { root, src } = fixture('@import "tailwindcss";', { tailwind: false });
+    fakeNode(root, ['compile', 'loadModule']);
+    fakeTailwind(
+      root,
+      '4.3.5',
+      `const system = { theme: { prefix: null, entries: () => [] }, getClassList: () => [], candidatesToCss: () => [] };
+module.exports = { system, __unstable__loadDesignSystem: async () => system };
+delete module.exports.${member};
+`
+    );
+    const [s] = (await loadTailwind(root, [src])).sources;
+    expect(s.error).toContain('4.3.5 does not expose the design-system API');
   });
 
   it('keeps absolute paths out of errors', async () => {
@@ -761,28 +894,38 @@ describe('loadTailwind', () => {
 
   it('removes absolute paths in both POSIX and drive-letter form from errors', async () => {
     const { root, src } = fixture('@import "tailwindcss";\n@plugin "./throws.js";');
-    write(
-      join(src, 'throws.js'),
-      `throw new Error('failed at ' + ${JSON.stringify(root)} + '/src/a.css, C:\\\\other\\\\x.css:3:1 and D:/y/z.css.');\n`
-    );
+    const message = `failed at ${root}/src/a.css, C:\\other\\x.css:3:1 and D:/y/z.css.`;
+    const quoted = `'${root}/src/b.css:3:1' 'Q:\\Program Files\\x.css' "R:/a b/c.css"`;
+    write(join(src, 'throws.js'), `throw new Error(${JSON.stringify(`${message} ${quoted}`)});\n`);
     const [s] = (await loadTailwind(root, [src])).sources;
     expect(s.error).toContain('src/a.css');
+    expect(s.error).toContain("'src/b.css:3:1'");
+    expect(s.error).toContain(`'x.css' "c.css"`);
     expect(s.error).not.toContain(root);
     expect(s.error).not.toMatch(/[A-Za-z]:[\\/]/);
   });
 
-  it('keeps paths with spaces out of errors', async () => {
-    const { tmp, root, src } = fixture('@import "tailwindcss";\n@import "./missing.css";', { name: 'zukan tailwind-' });
+  it.each(['zukan tailwind', 'zukan v1.2 (tailwind)'])('keeps paths with spaces out of errors: %s', async (name) => {
+    const { tmp, root, src } = fixture('@import "tailwindcss";\n@import "./missing.css";', { name: `${name}-` });
     write(join(src, 'second.css'), '@import "tailwindcss";\n@plugin "./throws.js";');
-    write(join(src, 'throws.js'), `throw new Error('failed at ' + ${JSON.stringify(root)} + '/src/a.css for good');\n`);
+    const url = (file: string) => pathToFileURL(join(src, file)).href;
+    const message = `failed at ${root}/src/a.css for good (in ${root}), ${root}/src/b.css, ${url('c.js')} ${url('d.js')}`;
+    write(join(src, 'throws.js'), `throw new Error(${JSON.stringify(message)});\n`);
     const { sources } = await loadTailwind(root, [src]);
     const [missing, thrown] = sources.map((s) => s.error);
     expect(missing).toContain("from 'src'");
     expect(thrown).toContain('failed at src/a.css for good');
+    expect(thrown).toContain('(in .), src/b.css, src/c.js src/d.js');
     for (const message of [missing, thrown]) {
-      for (const leaked of [basename(tmp), 'zukan tailwind', tmp, normalizePath(tmp)])
-        expect(message).not.toContain(leaked);
+      for (const leaked of [basename(tmp), name, tmp, normalizePath(tmp)]) expect(message).not.toContain(leaked);
     }
+  });
+
+  it("reports an import cycle as the entry's error", async () => {
+    const { root, src } = fixture('@import "tailwindcss";\n@import "./a.css";');
+    write(join(src, 'a.css'), '@import "./a.css";');
+    const [s] = (await loadTailwind(root, [src])).sources;
+    expect(s.error).toContain('./a.css');
   });
 
   it("reports invalid CSS as the entry's error and keeps the other entries", async () => {
@@ -795,6 +938,15 @@ describe('loadTailwind', () => {
     expect(bad).toMatchObject({ categories: [], variables: {}, css: '', prefix: null });
     expect(good.error).toBeUndefined();
     expect(good.css).toContain('.bg-red-500');
+  });
+
+  it('resolves a package through the style field of its package.json', async () => {
+    const { root, src } = fixture('@import "tailwindcss";\n@import "@acme/x";');
+    write(join(root, 'node_modules/@acme/x/package.json'), '{ "name": "@acme/x", "style": "dist/x.css" }');
+    write(join(root, 'node_modules/@acme/x/dist/x.css'), '.acme { color: red; }');
+    const [s] = (await loadTailwind(root, [src])).sources;
+    expect(s.error).toBeUndefined();
+    expect(s.css).toContain('.acme');
   });
 
   it('uses the given CSS resolver before Node resolution', async () => {
