@@ -1084,6 +1084,7 @@ describe('build', () => {
       __SVELTEKIT_PAYLOAD__: '({ env: {} })',
       __SVELTEKIT_HAS_SERVER_LOAD__: 'false',
       __SVELTEKIT_HAS_UNIVERSAL_LOAD__: 'false',
+      __SVELTEKIT_HAS_REROUTE__: 'false',
       __SVELTEKIT_MANIFEST_ASSETS__: '[]',
       __SVELTEKIT_MANIFEST_IMMUTABLE__: '[]',
       __SVELTEKIT_MANIFEST_PRERENDERED__: '[]',
