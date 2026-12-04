@@ -311,8 +311,11 @@ function packageCandidates(from: string, spec: string): string[] {
   return typed.some(isFile) ? typed : own;
 }
 
-/** what `path` maps to in a package's `exports` or `imports`; of the patterns (`./*`), the longest prefix wins, as in Node */
-function mapped(map: Record<string, unknown>, path: string): unknown {
+/**
+ * the targets `path` maps to in a package's `exports` or `imports`; of the patterns (`./*`), the longest prefix wins, as
+ * in Node
+ */
+function mapped(map: Record<string, unknown>, path: string): string[] {
   let entry = map[path];
   let star: string | null = null;
   if (entry === undefined)
@@ -324,11 +327,16 @@ function mapped(map: Record<string, unknown>, path: string): unknown {
       star = path.slice(prefix.length, path.length - suffix.length);
       break;
     }
-  while (entry && typeof entry === 'object') {
-    const conditions = entry as Record<string, unknown>;
-    entry = conditions.types ?? conditions.import ?? conditions.default;
-  }
-  return typeof entry === 'string' && star !== null ? entry.replaceAll('*', star) : entry;
+  return targetsOf(entry).map((target) => (star === null ? target : target.replaceAll('*', star)));
+}
+
+/** the targets of an entry of `exports` or `imports`, several when it has an array, which lists fallbacks */
+function targetsOf(entry: unknown): string[] {
+  if (typeof entry === 'string') return [entry];
+  if (Array.isArray(entry)) return entry.flatMap(targetsOf);
+  if (!entry || typeof entry !== 'object') return [];
+  const conditions = entry as Record<string, unknown>;
+  return targetsOf(conditions.types ?? conditions.import ?? conditions.default);
 }
 
 function entryOf(dir: string, sub: string): string[] {
@@ -346,11 +354,13 @@ function entryOf(dir: string, sub: string): string[] {
       ? { '.': exports }
       : exports;
   const path = `.${sub}`;
-  let entry = map && typeof map === 'object' ? mapped(map, path) : undefined;
-  if (entry === undefined && !exports)
-    entry = sub ? path : (manifest.types ?? manifest.typings ?? manifest.main ?? 'index');
+  const targets = !exports
+    ? targetsOf(sub ? path : (manifest.types ?? manifest.typings ?? manifest.main ?? 'index'))
+    : typeof map === 'object'
+      ? mapped(map, path)
+      : [];
   // a workspace package often points at its source `.ts` rather than a built `.d.ts`
-  return typeof entry === 'string' ? filesOf(resolve(dir, entry)) : [];
+  return targets.flatMap((target) => filesOf(resolve(dir, target)));
 }
 
 /** `#lib/utils.js` as the `imports` of the nearest `package.json` map it: a path, or a package's name */
@@ -364,8 +374,9 @@ function subpathImport(from: string, spec: string) {
       } catch {
         return spec;
       }
-      const target = imports && typeof imports === 'object' ? mapped(imports, spec) : undefined;
-      if (typeof target !== 'string') return spec;
+      // only the first, as in Vite
+      const [target] = imports && typeof imports === 'object' ? mapped(imports, spec) : [];
+      if (target === undefined) return spec;
       return isRelative(target) ? normalizePath(resolve(dir, target)) : target;
     }
     if (dir === dirname(dir)) return spec;
@@ -784,8 +795,10 @@ export function extractProps(
     const start = members.length;
     const named = typeNames.length;
     collect(type.typeAnnotation as Node, scope, depth, bindings);
-    const keys = members.splice(start).flatMap((m) => (m.node.key ? [keyName(m.node.key as Node)] : []));
-    if (typeNames.length === named) return keys;
+    const keyed = members.splice(start).filter((m) => m.node.key);
+    // a computed key (`[k]`) is the value of a variable, so which key it is is not known
+    const known = keyed.every((m) => !m.node.computed || (m.node.key as Node).type === 'Literal');
+    if (known && typeNames.length === named) return keyed.map((m) => keyName(m.node.key as Node));
     typeNames.length = named;
     return null;
   }
