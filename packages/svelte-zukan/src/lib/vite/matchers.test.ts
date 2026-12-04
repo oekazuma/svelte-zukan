@@ -20,6 +20,7 @@ describe('createMatchers', () => {
   it('is case-sensitive, using the suffix verbatim', () => {
     const { isCatalogFile } = createMatchers('zukan');
     expect(isCatalogFile('/a/Foo.ZUKAN.svelte')).toBe(false);
+    expect(createMatchers('Catalog').isCatalogFile('/a/Foo.Catalog.svelte')).toBe(true);
   });
 
   it.each(['a.b', '', 'a b', 'a|b'])('rejects invalid suffix %j', (suffix) => {

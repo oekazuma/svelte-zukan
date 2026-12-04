@@ -156,7 +156,9 @@ describe('discoverGroups', () => {
     symlinkSync(join(tmp, 'app'), join(tmp, 'app/node_modules/self'), 'dir');
     expect(names(discoverGroups(join(tmp, 'app')))).toEqual(['app', 'ui']);
     expect(paths(join(tmp, 'app'))).toEqual(['app/a', 'ui/b']);
-    expect(discoverGroups(join(tmp, 'app'), { x: ['src', './src/'] })).toEqual([{ name: 'x', dirs: [p('app/src')] }]);
+    symlinkSync(join(tmp, 'app/src'), join(tmp, 'app/link'), 'junction');
+    for (const second of ['./src/', 'link'])
+      expect(discoverGroups(join(tmp, 'app'), { x: ['src', second] })).toEqual([{ name: 'x', dirs: [p('app/src')] }]);
   });
 
   it('names the package.json that fails to parse', () => {
@@ -352,6 +354,15 @@ describe('listCatalog IDs', () => {
     expect(listCatalog(discoverGroups(join(tmp, 'app'), { g: 'src' }), 'zukan').map((i) => i.path)).toEqual(['g/Real']);
   });
 
+  it.skipIf(process.platform === 'win32')('skips a link whose target is gone', () => {
+    write('app/src/Real.zukan.svelte');
+    symlinkSync('gone', join(tmp, 'app/src/Gone.zukan.svelte'));
+    symlinkSync('gone', join(tmp, 'app/src/Gone.svelte'));
+    const groups = discoverGroups(join(tmp, 'app'), { g: 'src' });
+    expect(listCatalog(groups, 'zukan').map((i) => i.path)).toEqual(['g/Real']);
+    expect(listUncataloged(groups, 'zukan', new Set())).toEqual([]);
+  });
+
   it('rel may contain preview', () => {
     write('app/ui/preview/Foo.zukan.svelte');
     const items = listCatalog(discoverGroups(join(tmp, 'app'), { ui: 'ui' }), 'zukan');
@@ -375,6 +386,16 @@ describe('listCatalog order', () => {
       'ui/Item10',
       'other/z'
     ]);
+  });
+
+  it('orders the files of every group, and the same names by code point whichever directory comes first', () => {
+    for (const file of ['x/Item01', 'y/Item1', 'z/Item10', 'z/Item2', 'z/Button', 'z/alert'])
+      write(`app/${file}.zukan.svelte`);
+    const order = (groups: Record<string, string | string[]>) =>
+      listCatalog(discoverGroups(join(tmp, 'app'), groups), 'zukan').map((i) => i.path);
+    expect(order({ g: ['x', 'y'] })).toEqual(['g/Item01', 'g/Item1']);
+    expect(order({ g: ['y', 'x'] })).toEqual(['g/Item01', 'g/Item1']);
+    expect(order({ a: 'x', b: 'z' })).toEqual(['a/Item01', 'b/alert', 'b/Button', 'b/Item2', 'b/Item10']);
   });
 });
 
@@ -440,6 +461,23 @@ describe('listUncataloged', () => {
     expect(listUncataloged(groups, 'zukan', cataloged)).toEqual([
       { group: 'app', file: p(`${app}/src/lib/Card.svelte`) },
       { group: 'app', file: p(`${app}/src/lib/forms/Input.svelte`) }
+    ]);
+  });
+
+  it('lists them in the order of the catalog', () => {
+    for (const file of ['Item10', 'Item2', 'Button', 'alert']) write(`app/ui/${file}.svelte`);
+    const listed = listUncataloged(discoverGroups(join(tmp, 'app'), { ui: 'ui' }), 'zukan', new Set());
+    expect(listed.map((u) => u.file)).toEqual(
+      ['alert', 'Button', 'Item2', 'Item10'].map((name) => p(`app/ui/${name}.svelte`))
+    );
+  });
+
+  it('leaves out route files in a subdirectory of the scanned directory', () => {
+    write('app/src/routes/about/+page.svelte');
+    write('app/src/routes/about/Intro.svelte');
+    const groups = discoverGroups(join(tmp, 'app'), { pages: 'src/routes' });
+    expect(listUncataloged(groups, 'zukan', new Set()).map((u) => u.file)).toEqual([
+      p('app/src/routes/about/Intro.svelte')
     ]);
   });
 

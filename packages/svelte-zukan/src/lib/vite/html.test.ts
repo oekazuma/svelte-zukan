@@ -18,6 +18,13 @@ describe('renderHtml', () => {
 
   it('sets color-scheme only for a fixed theme', () => {
     expect(html).not.toContain('name="color-scheme"');
+    // text would close the head
+    expect(
+      html
+        .match(/<head>([^]*?)<title>/)![1]
+        .replace(/<[^>]*>/g, '')
+        .trim()
+    ).toBe('');
     const dark = renderHtml({ title: 'zukan', locale: 'en', entrySrc: '/e.js', icon, theme: 'dark' });
     expect(dark).toContain('<meta name="color-scheme" content="dark">');
   });

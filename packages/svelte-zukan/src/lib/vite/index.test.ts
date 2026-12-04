@@ -209,6 +209,7 @@ describe('extendFsAllow', () => {
     const { root, outside } = await makeApp();
     const ws = searchForWorkspaceRoot(root);
     // the library itself (src/lib here) is outside the temporary root
+    expect(libDir).toBe(normalizePath(path.resolve(import.meta.dirname, '..')));
     expect(boot(root).config.server?.fs?.allow).toEqual([ws, libDir]);
     const { config } = boot(root, { groups: { a: 'src', b: '../outside' } }, ['/x', 'src']);
     expect(config.server?.fs?.allow).toEqual(['/x', 'src', outside, libDir]);
@@ -423,7 +424,8 @@ describe('metadata modules', () => {
   it('rejects an ID that is not hex', async () => {
     const { root } = await makeApp();
     const { p } = boot(root);
-    expect(() => p.load.call({ addWatchFile: vi.fn() }, '\0' + META + 'zz')).toThrow(/no catalog file/);
+    for (const id of ['zz', metaId('app/A').slice(META.length) + 'zz'])
+      expect(() => p.load.call({ addWatchFile: vi.fn() }, '\0' + META + id)).toThrow(`no catalog file for ID "${id}"`);
   });
 
   it('finds a file created after the first load, without an HMR event', async () => {
@@ -967,6 +969,8 @@ describe('build', () => {
       expect(bootBuild(root, { build: { outDir } }, user)).rejects.toThrow(
         /svelte-zukan: build\.outDir of the catalog/
       );
+    // the file system's root, the only one that ends in a slash
+    await reject('/');
     await reject('.');
     await reject(tmp);
     // the app's default outDir is dist

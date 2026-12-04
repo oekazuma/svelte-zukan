@@ -4,6 +4,10 @@ import { extractSections } from './extract.js';
 
 const FILE = 'Button.zukan.svelte';
 
+/** the code view of one section with `body`, in a file with `script` */
+const codeOf = (script: string, body: string, attrs = '') =>
+  extractSections(`<script${attrs}>\n${script}\n</script>\n\n<Section title="a">${body}</Section>`, FILE)[0].code;
+
 describe('extractSections', () => {
   it('extracts title and dedented body', () => {
     const source = `<Section title="Basic">
@@ -38,6 +42,26 @@ describe('extractSections', () => {
 <Button onclick={() => count++}>{label}</Button>`
       }
     ]);
+  });
+
+  it.each([
+    ['object', 'const { a, k: b, c: { d }, e = 1, ...rest } = obj;', ['a', 'b', 'd', 'e', 'rest']],
+    ['array', 'const [a, , b = 1, [c], ...rest] = xs;', ['a', 'b', 'c', 'rest']]
+  ])('finds every name an %s pattern declares', (_, declaration, names) => {
+    for (const name of names) expect(codeOf(`  ${declaration}`, `{${name}}`)).toContain(declaration);
+    expect(codeOf(`  ${declaration}`, '{k}')).toBe('{k}');
+  });
+
+  it('shows an import of which the section uses some names', () => {
+    expect(codeOf("  import { Button, Card } from './lib';", '<Card />')).toContain(
+      "import { Button, Card } from './lib';"
+    );
+  });
+
+  it('keeps the relative indentation of a definition that continues on the next line', () => {
+    expect(codeOf("  const label =\n    'a long string';", '{label}')).toBe(
+      "<script>\n  const label =\n    'a long string';\n</script>\n\n{label}"
+    );
   });
 
   it('keeps lang only when the source script has it', () => {
@@ -81,6 +105,11 @@ describe('extractSections', () => {
     expect(code).not.toContain('other');
   });
 
+  it('does not take a boolean attribute or the property of a style: directive for a variable', () => {
+    expect(codeOf('  let disabled = 1;', '<button disabled>x</button>')).not.toContain('let disabled');
+    expect(codeOf("  let color = 'red';", '<p style:color="blue">x</p>')).not.toContain('let color');
+  });
+
   it('includes a store the section reads with $', () => {
     const source = `<script>
   import { writable } from 'svelte/store';
@@ -111,6 +140,14 @@ describe('extractSections', () => {
     expect(code).toContain('let count = $state(1);');
   });
 
+  it.each(['state', 'derived', 'effect', 'props', 'bindable', 'inspect', 'host'])(
+    'does not take $%s for a store held in a variable declared with a rune',
+    (name) => {
+      for (const declaration of [`let ${name} = $state.raw(0);`, `export const ${name} = $state(0);`])
+        expect(codeOf(`  ${declaration}\n  const used = () => $${name}();`, '{used}')).not.toContain(declaration);
+    }
+  );
+
   it('keeps the declaration of a store held in a rune, and of a store named like a rune', () => {
     const code = (script: string, body: string) =>
       extractSections(`<script>\n${script}\n</script>\n\n<Section title="a">${body}</Section>`, FILE)[0].code;
@@ -123,7 +160,10 @@ describe('extractSections', () => {
         '{$current}'
       ],
       [`  import { writable } from 'svelte/store';\n  let s = $state(writable(0));`, '{$s}'],
-      [`  import { writable } from 'svelte/store';\n  const state = writable(0);`, '{$state}']
+      [`  import { writable } from 'svelte/store';\n  const state = writable(0);`, '{$state}'],
+      [`  import { writable } from 'svelte/store';\n  const state = writable(0), n = $derived(1);`, '{$state}'],
+      [`  import { derived, writable } from 'svelte/store';\n  const n = writable(1);`, '{$n}'],
+      [`  import { state } from './stores';`, '{$state}']
     ]) {
       const view = code(script, body);
       expect(view).toBe(`<script>\n${script}\n</script>\n\n${body}`);
@@ -150,6 +190,16 @@ describe('extractSections', () => {
 </script>
 
 <p>{f(1)}</p>`);
+  });
+
+  it("does not take a component's member, key or attribute named like the section tag for a section", () => {
+    const source = `<script>
+  import { Section as Story } from 'svelte-zukan';
+  import { kinds } from './kinds';
+</script>
+
+<Story title="a"><Card Story="x">{kinds.Story}</Card></Story>`;
+    expect(extractSections(source, FILE).map((s) => s.title)).toEqual(['a']);
   });
 
   it('collects dotted component root', () => {
@@ -211,7 +261,10 @@ describe('extractSections', () => {
   let t: NS.Type;
   enum E { A }
   function f() {
-    outer: for (;;) break outer;
+    outer: for (;;) {
+      if (url) continue outer;
+      break outer;
+    }
   }
 </script>
 
@@ -308,7 +361,8 @@ describe('extractSections', () => {
 <style lang="scss">
   $c: red;
 </style>`;
-    expect(extractSections(source, FILE).map((s) => s.title)).toEqual(['a']);
+    for (const s of [source, source.replace('</script>', '</script >'), source.replace('</style>', '</style >')])
+      expect(extractSections(s, FILE).map((s) => s.title)).toEqual(['a']);
   });
 
   it('does not take a <style> in an attribute for a style block', () => {
@@ -322,9 +376,32 @@ describe('extractSections', () => {
     );
   });
 
+  it('keeps the error of the Svelte compiler, with its position, as the cause', () => {
+    let error: unknown;
+    try {
+      extractSections('<p></p>\n<Section title="a">\n<A />', FILE);
+    } catch (e) {
+      error = e;
+    }
+    expect((error as Error).cause).toMatchObject({ start: { line: 2 } });
+  });
+
   it('dedents mixed indentation by common prefix', () => {
     const source = '<Section title="a">\n\t\t<A />\n\n\t\t\t<B />\n</Section>';
     expect(extractSections(source, FILE)[0].code).toBe('<A />\n\n\t<B />');
+  });
+
+  it('leaves nothing of a line with only whitespace', () => {
+    expect(extractSections('<Section title="a">\n   </Section>', FILE)).toEqual([{ title: 'a', code: '' }]);
+    expect(extractSections('<Section title="a">\n  <A />\n      \n  <B />\n</Section>', FILE)[0].code).toBe(
+      '<A />\n\n<B />'
+    );
+  });
+
+  it('keeps a first line of one character at column 0', () => {
+    expect(extractSections('<Section title="a">\n{\n  cond ? 1 : 2\n}\n</Section>', FILE)[0].code).toBe(
+      '{\n  cond ? 1 : 2\n}'
+    );
   });
 
   it('detects Section imported under another name', () => {
@@ -410,9 +487,27 @@ describe('extractSections', () => {
     );
   });
 
+  it('dedents the line after a string or a block comment like any other', () => {
+    expect(extractSections(`<Section title="a">\n  {f(\n    'x'\n  )}\n</Section>`, FILE)[0].code).toBe(
+      "{f(\n  'x'\n)}"
+    );
+    const source = `<Section title="a">
+    <button
+      onclick={() => {
+        /* one
+           two */
+        go();
+      }}>x</button>
+  </Section>`;
+    expect(extractSections(source, FILE)[0].code).toBe(
+      '<button\n  onclick={() => {\n    /* one\n       two */\n    go();\n  }}>x</button>'
+    );
+  });
+
   it('dedents content that starts on the <Section> line', () => {
     const source = `<Section title="A"><div>\n    <p>hi</p>\n  </div>\n</Section>`;
     expect(extractSections(source, FILE)[0].code).toBe('<div>\n  <p>hi</p>\n</div>');
+    expect(extractSections('<Section title="a"> <A /> </Section>', FILE)[0].code).toBe('<A />');
   });
 
   it('indents the script definitions of a tab-indented file with tabs', () => {
@@ -431,6 +526,14 @@ describe('extractSections', () => {
     );
   });
 
+  it('takes the indentation of each script from that script', () => {
+    const source =
+      '<script module>\n  const b = 1;\n</script>\n<script>\n\tfunction a() {\n\t\treturn b;\n\t}\n</script>\n<Section title="a">{a}</Section>';
+    expect(extractSections(source, FILE)[0].code).toBe(
+      '<script module>\n  const b = 1;\n</script>\n\n<script>\n\tfunction a() {\n\t\treturn b;\n\t}\n</script>\n\n{a}'
+    );
+  });
+
   it('keeps spaces in a space-indented script with a JSDoc comment and a tab in a string', () => {
     const source =
       '<script>\n  /**\n   * doc\n   */\n  const s = `\n\tx`;\n</script>\n<Section title="a">{s}</Section>';
@@ -442,6 +545,9 @@ describe('extractSections', () => {
     expect(extractSections(source, FILE)[0].code).toBe('<Foo code="one\n    two" />\n<Bar />');
     const dynamic = '<Section title="a">\n    <Foo code="one {x}\n    two" style:color="a\n    b" />\n</Section>';
     expect(extractSections(dynamic, FILE)[0].code).toBe('<Foo code="one {x}\n    two" style:color="a\n    b" />');
+    // only the text around an expression is a string
+    const expression = `<Section title="a">\n  <p class="a {cond\n    ? 'x'\n    : 'y'} b">z</p>\n</Section>`;
+    expect(extractSections(expression, FILE)[0].code).toBe(`<p class="a {cond\n  ? 'x'\n  : 'y'} b">z</p>`);
   });
 
   it('gives the same code for CRLF line endings', () => {
@@ -486,6 +592,12 @@ describe('extractSections', () => {
     );
   });
 
+  it('includes a class and an interface the section uses', () => {
+    const code = codeOf('  class C {}\n  interface I { a: string }\n  let x: I = new C();', '{x}', ' lang="ts"');
+    expect(code).toContain('class C {}');
+    expect(code).toContain('interface I { a: string }');
+  });
+
   it.each([
     ['a function type', 'type V = (value: string) => boolean;\n  const used: V = (v) => !!v;'],
     ['a constructor type', 'type V = new (value: string) => object;\n  let used: V;'],
@@ -498,6 +610,15 @@ describe('extractSections', () => {
     ['a method overload', 'class used {\n    m(value: string): void;\n    m(x: unknown) {}\n  }'],
     ['a named function expression', 'const used = function value() {};'],
     ['a named class expression', 'const used = class value {};'],
+    ['a function parameter', 'function used(value) {\n    return value;\n  }'],
+    ['a catch clause', 'function used() {\n    try {} catch (value) { value; }\n  }'],
+    ['a block', 'const used = () => {\n    const value = 2;\n    return value;\n  };'],
+    ['a function in a block', 'const used = () => {\n    function value() {}\n    return value;\n  };'],
+    ['a class in a block', 'const used = () => {\n    class value {}\n    return value;\n  };'],
+    ['a method name', 'class used {\n    value() {}\n  }'],
+    ['a class field', 'class used {\n    value = 2;\n  }'],
+    ['a property signature', 'type V = { value: string };\n  let used: V;'],
+    ['the name of a method signature', 'type V = { value(): void };\n  let used: V;'],
     ['typeof of a parameter next to it', 'type V = (value: string, other: typeof value) => void;\n  let used: V;']
   ])('leaves out a script variable named like the name in %s', (_, declaration) => {
     const source = `<script lang="ts">\n  let value = 1;\n  ${declaration}\n</script>\n\n<Section title="a">{used}</Section>`;
@@ -553,6 +674,9 @@ describe('extractSections', () => {
       'const T = 1;',
       'type V<T> = { value: typeof T; other: T };\n  let used: V<1>;'
     ],
+    ['an enum initializer', 'const X = 1;', 'enum used { A = X }'],
+    ['a labelled loop', 'const n = 3;', 'function used() {\n    outer: for (;;) if (n) break outer;\n  }'],
+    ['a labelled tuple member', 'type A = string;', 'type V = [first: A];\n  let used: V;'],
     ['typeof of a member', 'const T = { a: 1 };', 'type V<T> = { value: typeof T.a; other: T };\n  let used: V<1>;'],
     ['code named like a type parameter', 'const T = 1;', 'function used<T>(x: T) {\n    return T;\n  }']
   ])('still includes what %s uses', (_, outer, declaration) => {
@@ -567,6 +691,12 @@ describe('extractSections', () => {
 
 <Section title="a"><A {size} /></Section>`;
     expect(extractSections(source, FILE)[0].code).toContain(`  export const size = 's';`);
+  });
+
+  it('leaves out an export list', () => {
+    expect(codeOf("  let a = 1;\n  export { a };\n  export { z } from './z';", '{a}')).toBe(
+      '<script>\n  let a = 1;\n</script>\n\n{a}'
+    );
   });
 
   it('includes module script definitions', () => {
@@ -598,6 +728,13 @@ describe('extractSections', () => {
       },
       { title: 'b', code: '<Other />' }
     ]);
+  });
+
+  it('does not take a rune for a top-level snippet of the same name', () => {
+    const source = `{#snippet state()}x{/snippet}
+
+<Section title="a"><button onclick={() => { let n = $state(0); n++; }}>x</button></Section>`;
+    expect(extractSections(source, FILE)[0].code).not.toContain('{#snippet');
   });
 
   it('does not take a snippet the section declares for a top-level snippet or import of the same name', () => {
@@ -641,7 +778,17 @@ describe('extractSections', () => {
 <Section title="await">{#await Promise.resolve(options) then option}{option}{:catch option}{option}{/await}</Section>
 <Section title="snippet">{#snippet row(option, { i = options.length })}{option}{i}{/snippet}{@render row(1, {})}</Section>
 <Section title="arrow"><button onclick={(option) => console.log(option)}>x</button></Section>
-<Section title="let"><List let:option>{option}</List><List let:item={option}>{option}</List></Section>`;
+<Section title="let"><List let:option>{option}</List><List let:item={option}>{option}</List></Section>
+<Section title="eachSource">{#each option.children as option (option)}{option}{/each}</Section>
+<Section title="pattern">{#each options as [f, , option = 1, ...rest]}{option}{f}{rest}{/each}</Section>
+<Section title="index">{#each options as o, option (option)}{option}{/each}</Section>
+<Section title="awaited">{#await option then option}{option}{/await}</Section>
+<Section title="pending">{#await options}{option}{:then option}{option}{/await}</Section>
+<Section title="pendingCatch">{#await options}{option}{:catch option}{option}{/await}</Section>
+<Section title="thenOther">{#await options then value}{option}{/await}</Section>
+<Section title="catchOther">{#await options}…{:catch error}{option}{/await}</Section>
+<Section title="const">{#if 1}{@const option = 2}{option}{/if}</Section>
+<Section title="local">{#snippet option()}x{/snippet}{@render option()}</Section>`;
     const code = Object.fromEntries(extractSections(source, FILE).map((s) => [s.title, s.code]));
     expect(code.radio).toContain("let option = $state('a');");
     expect(code.each).not.toContain('let option');
@@ -652,6 +799,9 @@ describe('extractSections', () => {
     expect(code.snippet).toContain("const options = ['a', 'b'];");
     expect(code.arrow).not.toContain('<script>');
     expect(code.let).not.toContain('let option');
+    for (const title of ['eachSource', 'awaited', 'pending', 'pendingCatch', 'thenOther', 'catchOther'])
+      expect(code[title], title).toContain("let option = $state('a');");
+    for (const title of ['pattern', 'index', 'const', 'local']) expect(code[title], title).not.toContain('let option');
   });
 
   it('does not take a loop variable for the script variable it shadows', () => {
@@ -695,9 +845,22 @@ describe('extractSections', () => {
     expect(extractSections('<p>hi</p>', FILE)).toEqual([]);
   });
 
+  it('gives a section without children empty code', () => {
+    expect(extractSections('<Section title="a" />', FILE)).toEqual([{ title: 'a', code: '' }]);
+  });
+
   it('throws on dynamic title', () => {
     const source = '<script>let x = "a";</script>\n\n<Section title={x}><A /></Section>';
     expect(() => extractSections(source, FILE)).toThrow(/Button\.zukan\.svelte:3/);
+  });
+
+  it.each(['title="Size {n}"', 'title="{n}"'])('throws on a title with an expression (%s)', (attr) => {
+    expect(() => extractSections(`<Section ${attr}><A /></Section>`, FILE)).toThrow(/static string/);
+  });
+
+  it('takes only the title attribute for the title', () => {
+    expect(() => extractSections('<Section name="A"><A /></Section>', FILE)).toThrow(/needs a title/);
+    expect(extractSections('<Section id="x" title="A"><A /></Section>', FILE)[0].title).toBe('A');
   });
 
   it.each(['title=""', 'title="  "', 'title'])('throws on empty title (%s)', (attr) => {
