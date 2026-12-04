@@ -1171,6 +1171,27 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
   });
 
+  it.each([
+    ['an array', { '.': [{ types: './index.d.ts', default: './index.js' }, './index.js'] }],
+    ['an array at the top', [{ types: './index.d.ts' }, './index.js']],
+    ['an array under a condition', { '.': { types: ['./index.d.ts', './other.d.ts'] } }],
+    ['an array that starts with a condition not read', { '.': [{ node: './node.js' }, './index.js'] }],
+    ['an array that starts with a target that is not there', { '.': ['not-a-path', './index.js'] }],
+    ['a pattern with an array', { './*': ['./*.mjs', './*.js'], '.': ['./index.js'] }]
+  ])('reads the types of a package whose exports are %s', (_, exports) => {
+    write('node_modules/plain/package.json', JSON.stringify({ exports }));
+    write('node_modules/plain/index.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain';\n  let { size }: Props = $props();");
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
+  });
+
+  it('reads a subpath from the first file there is of a pattern with an array', () => {
+    write('node_modules/plain/package.json', JSON.stringify({ exports: { './*': ['./missing/*.js', './dist/*.js'] } }));
+    write('node_modules/plain/dist/card.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain/card';\n  let { size }: Props = $props();");
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
+  });
+
   it('does not read a file of a package that its exports leave out', () => {
     write('node_modules/plain/package.json', JSON.stringify({ exports: { '.': './index.d.ts' } }));
     write('node_modules/plain/hidden.d.ts', 'export type Props = { size?: number };\n');
@@ -1464,6 +1485,16 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
         ['c', 'boolean']
       ]);
       expect(found.files.sort()).toEqual([index, utils].sort());
+    });
+
+    it('takes the first target of an array', () => {
+      write(
+        'package.json',
+        JSON.stringify({ imports: { '#types': [{ types: './t.d.ts', default: './t.js' }, './other.js'] } })
+      );
+      write('t.d.ts', 'export type Local = { a: string };\n');
+      const file = component("  import type { Local } from '#types';\n  let { a }: Local = $props();");
+      expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['a', 'string']]);
     });
 
     it('takes the types condition, or a package the import maps to as a package', () => {
