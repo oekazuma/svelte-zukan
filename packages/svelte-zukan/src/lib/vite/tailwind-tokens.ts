@@ -78,7 +78,8 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
 
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
-    if (c === '"' || c === "'") {
+    if (c === '\\') buf += c + (css[++i] ?? '');
+    else if (c === '"' || c === "'") {
       const end = stringEnd(css, i);
       buf += css.slice(i, end);
       i = end - 1;
@@ -142,7 +143,8 @@ export function hoistImports(css: string): string {
   let parens = 0;
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
-    if (c === '"' || c === "'") i = stringEnd(css, i) - 1;
+    if (c === '\\') i++;
+    else if (c === '"' || c === "'") i = stringEnd(css, i) - 1;
     else if (c === '/' && css[i + 1] === '*') {
       const end = css.indexOf('*/', i + 2);
       i = end < 0 ? css.length : end + 1;
