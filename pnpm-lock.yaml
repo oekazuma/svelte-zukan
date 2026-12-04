@@ -275,7 +275,7 @@ overrides:
   takumi-js: 2.15.2
   '@tailwindcss/typography>postcss-selector-parser': ^7.2.0
   '@vercel/routing-utils>path-to-regexp': ^6.3.0
-  glob@13: ^14.0.7
+  glob@13: ^15.0.0
   minimatch@10: ^11.0.10
 
 packageExtensionsChecksum: sha256-QRbB427jafr2uug/EWFsqEu7c3tQtQOSJcLU8vaXoEA=
