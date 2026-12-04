@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { BuildEnvironment, normalizePath, resolveConfig, searchForWorkspaceRoot } from 'vite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -234,6 +235,35 @@ describe('extendFsAllow', () => {
   });
 });
 
+describe('optimizeDeps', () => {
+  it('is left alone by a linked copy of the library', async () => {
+    const { root } = await makeApp();
+    expect(boot(root).config).not.toHaveProperty('optimizeDeps');
+  });
+
+  it('gets an installed copy of the library, unless the project already names it', async () => {
+    const { tmp, root } = await makeApp();
+    // as npm installs it: copied into node_modules, not linked. Its dependencies are linked
+    const installed = path.join(tmp, 'node_modules/svelte-zukan');
+    cpSync(libDir, path.join(installed, 'dist'), { recursive: true });
+    symlinkSync(path.resolve(libDir, '../../node_modules'), path.join(installed, 'node_modules'), 'junction');
+    const copy: typeof api = await import(pathToFileURL(path.join(installed, 'dist/vite/index.ts')).href);
+    const optimizeDeps = (optimizeDeps?: object) => {
+      const config = { root, ...(optimizeDeps && { optimizeDeps }) };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (copy.zukan() as any).config.handler(config, { command: 'serve', mode: 'development' });
+      return config.optimizeDeps;
+    };
+    expect(optimizeDeps()).toEqual({ include: ['svelte-zukan'] });
+    expect(optimizeDeps({ include: ['svelte', 'lodash'], exclude: ['x'] })).toEqual({
+      include: ['svelte', 'lodash', 'svelte-zukan'],
+      exclude: ['x']
+    });
+    for (const named of [{ include: ['svelte-zukan'] }, { include: ['svelte'], exclude: ['svelte-zukan'] }])
+      expect(optimizeDeps(structuredClone(named))).toEqual(named);
+  });
+});
+
 describe('virtual modules', () => {
   it('resolves and loads the entry and the catalog', async () => {
     const { root } = await makeApp();
@@ -297,6 +327,7 @@ describe('metadata modules', () => {
   // a script the page injects inline is blocked by a `script-src 'self'` policy
   it('serves axe-core as a script of its own at /__zukan/axe.js, under base, in its locale', async () => {
     const { root } = await makeApp();
+    const axe = (file: string) => readFileSync(createRequire(import.meta.url).resolve(`axe-core/${file}`), 'utf-8');
     for (const [base, locale] of [
       ['/', 'en'],
       ['/sub/', 'ja']
@@ -312,6 +343,10 @@ describe('metadata modules', () => {
       expect(res.headers).toEqual({ 'content-security-policy': "script-src 'self'" });
       expect(res.body).toContain('axe.run');
       expect(res.body!.includes('axe.configure({ locale')).toBe(locale === 'ja');
+      // not `toBe(source)`: the diff of a failure would be hundreds of kilobytes
+      expect(res.body!.startsWith(axe('axe.min.js'))).toBe(true);
+      if (locale === 'ja')
+        expect(res.body!.endsWith(`axe.configure({ locale: ${axe('locales/ja.json')} });`)).toBe(true);
     }
   });
 
@@ -411,7 +446,7 @@ describe('metadata modules', () => {
   it('throws for an unknown ID', async () => {
     const { root } = await makeApp();
     const { p } = boot(root);
-    expect(() => p.load.call({ addWatchFile: vi.fn() }, meta('app/Nope'))).toThrow(/no catalog file/);
+    expect(() => p.load.call({ addWatchFile: vi.fn() }, meta('app/Nope'))).toThrow(/no catalog file .*"app\/Nope"/);
   });
 
   it.each(['My Button', '100%', 'theme.css', 'ボタン'])('finds the file %s', async (name) => {
@@ -529,6 +564,9 @@ describe('configureServer', () => {
 
   it('gives the dev catalog the files to open in an editor, and the build none', async () => {
     const { root } = await makeApp();
+    expect(boot(root).p.load('\0virtual:svelte-zukan/catalog')).toContain(
+      `"edit":{"file":"${root}/src/A.zukan.svelte","component":null}`
+    );
     await writeFile(path.join(root, 'src/A.svelte'), '<p>a</p>');
     const dev = boot(root).p.load('\0virtual:svelte-zukan/catalog');
     expect(dev).toContain(`"edit":{"file":"${root}/src/A.zukan.svelte","component":"${root}/src/A.svelte"}`);
@@ -555,6 +593,7 @@ describe('configureServer', () => {
     );
     expect(list).not.toContain(tmp);
     const meta = p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    expect(meta).toContain('"sections":[]');
     expect(meta).toContain('"error":"svelte-zukan: duplicate catalog ID');
     const res = await request(server.middlewares.use.mock.calls[0][0], '/__zukan/catalog.json');
     expect(res).toMatchObject({ status: 500, type: 'application/json' });
@@ -565,6 +604,24 @@ describe('configureServer', () => {
     expect(p.load('\0virtual:svelte-zukan/catalog')).toContain('export const error = null;');
     const fixed = await request(server.middlewares.use.mock.calls[0][0], '/__zukan/catalog.json');
     expect(JSON.parse(fixed.body!).components).toHaveLength(1);
+  });
+
+  it.each([
+    ['in the root', 'app', 'app'],
+    ['above a root whose name has special characters', 'app (copy)', '.']
+  ])('gives a duplicate ID by the path relative to the root when started %s', async (_, name, from) => {
+    const { tmp, root } = await makeApp();
+    mkdirSync(path.join(root, 'src/A'));
+    await writeFile(path.join(root, 'src/A/A.zukan.svelte'), source);
+    if (name !== 'app') renameSync(root, `${tmp}/${name}`);
+    const { p } = boot(`${tmp}/${name}`);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(path.join(tmp, from));
+    try {
+      const list: string = p.load('\0virtual:svelte-zukan/catalog');
+      expect(list).toMatch(/duplicate catalog ID \\"app\/A\\":\\n {2}src\/A/);
+    } finally {
+      cwd.mockRestore();
+    }
   });
 
   it('gives a duplicate ID outside the root by the path relative to it', async () => {
@@ -650,6 +707,27 @@ describe('configureServer', () => {
     expect((await request(mw, '/__zukan/catalog.json')).headers).toMatchObject({ 'x-frame-options': 'DENY' });
   });
 
+  it.each([
+    ['content-security-policy', "img-src *;frame-ancestors 'none'", "img-src *;frame-ancestors 'self'"],
+    [
+      'content-security-policy',
+      "frame-ancestors 'none', frame-ancestors 'none'",
+      "frame-ancestors 'self', frame-ancestors 'self'"
+    ],
+    ['content-security-policy', "frame-ancestors 'NONE'", "frame-ancestors 'self'"],
+    ['x-frame-options', ' deny ', 'SAMEORIGIN'],
+    ['content-security-policy', 'report-uri /csp/frame-ancestors', 'report-uri /csp/frame-ancestors'],
+    ['content-security-policy-report-only', "frame-ancestors 'none'", "frame-ancestors 'none'"],
+    ['content-security-policy-report-only', ["frame-ancestors 'none'"], ["frame-ancestors 'none'"]],
+    ['x-frame-options', 'ALLOW-FROM https://a.example', 'ALLOW-FROM https://a.example'],
+    ['x-policy', 'deny', 'deny']
+  ])('sends %s: %j with the catalog page as %j', async (name, value, sent) => {
+    const { root } = await makeApp();
+    const server = fakeServer(root, '/', { [name]: value });
+    boot(root).p.configureServer(server);
+    expect((await request(server.middlewares.use.mock.calls[0][0], '/__zukan/')).headers).toEqual({ [name]: sent });
+  });
+
   it('follows base', async () => {
     const { root } = await makeApp();
     const server = fakeServer(root, '/app/');
@@ -696,6 +774,16 @@ describe('configureServer', () => {
       );
     }
   );
+
+  // `vite --host 192.168.0.2`
+  it('prints no catalog URL without a local URL', async () => {
+    const { root } = await makeApp();
+    const server = fakeServer(root);
+    boot(root).p.configureServer(server);
+    server.resolvedUrls = { local: [], network: ['http://192.168.0.2:5173/'] };
+    server.printUrls();
+    expect(server.config.logger.info).not.toHaveBeenCalled();
+  });
 });
 
 describe('configurePreviewServer', () => {
@@ -738,7 +826,29 @@ describe('configurePreviewServer', () => {
     ['clip.mov', 'video/quicktime'],
     ['app.webmanifest', 'application/manifest+json'],
     ['worker.mjs', 'text/javascript; charset=utf-8'],
-    ['lib.cjs', 'text/javascript; charset=utf-8']
+    ['lib.cjs', 'text/javascript; charset=utf-8'],
+    ['style.css', 'text/css; charset=utf-8'],
+    ['zukan.js.map', 'application/json'],
+    ['image.png', 'image/png'],
+    ['image.jpg', 'image/jpeg'],
+    ['image.jfif', 'image/jpeg'],
+    ['image.pjpeg', 'image/jpeg'],
+    ['image.pjp', 'image/jpeg'],
+    ['image.gif', 'image/gif'],
+    ['image.avif', 'image/avif'],
+    ['image.webp', 'image/webp'],
+    ['image.apng', 'image/apng'],
+    ['image.bmp', 'image/bmp'],
+    ['image.jxl', 'image/jxl'],
+    ['favicon.ico', 'image/x-icon'],
+    ['pointer.cur', 'image/x-icon'],
+    ['font.woff2', 'font/woff2'],
+    ['font.ttf', 'font/ttf'],
+    ['font.otf', 'font/otf'],
+    ['font.eot', 'application/vnd.ms-fontobject'],
+    ['clip.mp4', 'video/mp4'],
+    ['clip.webm', 'video/webm'],
+    ['model.glb', 'application/octet-stream']
   ])('serves %s as %s', async (name, type) => {
     const { root, mw } = await setup();
     await writeFile(path.join(root, 'zukan-dist/_zukan', name), '');
@@ -756,6 +866,20 @@ describe('configurePreviewServer', () => {
     const js = await request(mw, '/__zukan/_zukan/zukan-abc.js');
     expect(js.type).toMatch(/javascript/);
     expect(js.headers).toEqual(headers);
+  });
+
+  it('answers only GET and HEAD', async () => {
+    const { mw } = await setup();
+    for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS'])
+      expect(await request(mw, '/__zukan/', method)).toEqual({ status: 'next' });
+    expect((await request(mw, '/__zukan/', 'HEAD')).type).toMatch(/^text\/html/);
+  });
+
+  it('prints the catalog URL after the server URLs', async () => {
+    const { server } = await setup();
+    server.resolvedUrls = { local: ['http://localhost:4173/'], network: [] };
+    server.printUrls();
+    expect(server.config.logger.info).toHaveBeenCalledWith(expect.stringContaining('http://localhost:4173/__zukan/'));
   });
 
   it('redirects /__zukan to /__zukan/', async () => {
@@ -885,6 +1009,14 @@ describe('hotUpdate of the catalog list', () => {
     expect(ctx.environment.hot.send).not.toHaveBeenCalled();
   });
 
+  it.each(['create', 'delete'])('ignores a component on %s when the catalog was never opened', async (type) => {
+    const { root, ctx, run } = await setup();
+    ctx.environment.moduleGraph.getModuleById.mockReturnValue(undefined);
+    expect(run(type, `${root}/src/New.svelte`)).toBeUndefined();
+    expect(ctx.environment.moduleGraph.invalidateModule).not.toHaveBeenCalled();
+    expect(ctx.environment.hot.send).not.toHaveBeenCalled();
+  });
+
   it('ignores files created outside the scanned dirs', async () => {
     const { root, outside, ctx, run } = await setup();
     expect(run('create', `${outside}/New.zukan.svelte`)).toBeUndefined();
@@ -932,6 +1064,58 @@ describe('hotUpdate of the catalog list', () => {
     expect(ctx.environment.hot.send).toHaveBeenCalledTimes(2);
   });
 
+  it('reloads on an edit of a props type file under a link in src to node_modules', async () => {
+    const { root } = await makeApp();
+    const generated = `${root}/node_modules/.generated`;
+    mkdirSync(generated, { recursive: true });
+    await writeFile(`${generated}/types.ts`, 'export type Props = { a: number };');
+    symlinkSync(generated, `${root}/src/generated`, 'junction');
+    await writeFile(
+      `${root}/src/A.svelte`,
+      `<script lang="ts">import type { Props } from './generated/types'; let { a }: Props = $props();</script>`
+    );
+    const { p } = boot(root);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    await writeFile(`${generated}/types.ts`, 'export type Props = { a: string };');
+    const ctx = {
+      environment: {
+        config: { consumer: 'client' },
+        hot: { send: vi.fn() },
+        moduleGraph: { getModuleById: vi.fn(), idToModuleMap: new Map(), invalidateModule: vi.fn() }
+      }
+    };
+    p.hotUpdate.call(ctx, { type: 'update', file: `${root}/src/generated/types.ts`, modules: [], timestamp: 1 });
+    expect(ctx.environment.hot.send).toHaveBeenCalledWith({ type: 'custom', event: 'zukan:reload' });
+  });
+
+  it('watches a missing props type file of a linked groups dir by its real path, and reloads once it is there', async () => {
+    const { tmp, root } = await makeApp();
+    mkdirSync(`${tmp}/ui/src`, { recursive: true });
+    await writeFile(`${tmp}/ui/src/B.zukan.svelte`, source);
+    await writeFile(
+      `${tmp}/ui/src/B.svelte`,
+      `<script lang="ts">import type { Props } from '../types'; let { a }: Props = $props();</script>`
+    );
+    mkdirSync(`${root}/node_modules`, { recursive: true });
+    symlinkSync(`${tmp}/ui`, `${root}/node_modules/ui`, 'junction');
+    const { p } = boot(root, { groups: { ui: 'node_modules/ui/src' } });
+    const server = fakeServer(root);
+    p.configureServer(server);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('ui/B'));
+    // Vite's watcher ignores node_modules
+    expect(server.watcher.add).toHaveBeenLastCalledWith(expect.arrayContaining([`${tmp}/ui/types.ts`]));
+    await writeFile(`${tmp}/ui/types.ts`, 'export type Props = { a: number };');
+    const ctx = {
+      environment: {
+        config: { consumer: 'client' },
+        hot: { send: vi.fn() },
+        moduleGraph: { getModuleById: vi.fn(), idToModuleMap: new Map(), invalidateModule: vi.fn() }
+      }
+    };
+    p.hotUpdate.call(ctx, { type: 'create', file: `${tmp}/ui/types.ts`, modules: [], timestamp: 1 });
+    expect(ctx.environment.hot.send).toHaveBeenCalledWith({ type: 'custom', event: 'zukan:reload' });
+  });
+
   it('tells the components of a linked groups dir by the configured dir', async () => {
     const { tmp, root } = await makeApp();
     // the configured dir does not end in /src, so its routes/ holds components; the real one does
@@ -973,6 +1157,9 @@ describe('build', () => {
     await reject('/');
     await reject('.');
     await reject(tmp);
+    // also where the app's outDir does not overlap it
+    await reject('.', { build: { outDir: '../../app-dist' } });
+    await reject(tmp, { build: { outDir: '../../app-dist' } });
     // the app's default outDir is dist
     await reject('dist');
     await reject('dist/zukan');
@@ -983,11 +1170,25 @@ describe('build', () => {
     // an environment's own outDir replaces the top-level one
     await reject('site', { environments: { client: { build: { outDir: 'site' } } } });
     await reject('site/zukan', { environments: { ssr: { build: { outDir: `${root}/site` } } } });
+    await expect(
+      bootBuild(root, { build: { outDir: 'site' } }, { environments: { client: { build: { outDir: 'site' } } } })
+    ).rejects.toThrow(`the build.outDir of the client environment (${root}/site)`);
     expect(
       (await bootBuild(root, { build: { outDir: 'out' } }, { environments: { client: { build: { outDir: 'site' } } } }))
         .added
     ).toBeDefined();
     expect((await bootBuild(root, { build: { outDir: 'out' } }, { build: { outDir: 'output' } })).added).toBeDefined();
+  });
+
+  it('accepts environments without an outDir of their own, and the one of the catalog', async () => {
+    const { root } = await makeApp();
+    // SvelteKit sets only a sourcemap
+    const environments = {
+      client: { resolve: { conditions: ['x'] } },
+      ssr: { build: { sourcemap: true } },
+      zukan: { build: { outDir: 'zukan-dist', minify: false } }
+    };
+    expect((await bootBuild(root, { build: true }, { environments })).added).toBeDefined();
   });
 
   it("rejects a catalog outDir inside the app's publicDir", async () => {
@@ -1032,7 +1233,7 @@ describe('build', () => {
     expect((await bootBuild(root, { build: { outDir: '.svelte-kit/zukan' } })).added).toBeDefined();
   });
 
-  type Env = { isBuilt: boolean; config?: { build: { outDir: string; write?: boolean } } };
+  type Env = { isBuilt: boolean; config?: { build: { outDir: string; write?: boolean }; publicDir?: string } };
 
   it('runs the config hook after the other plugins', () => {
     // so that a `builder` or a `renderBuiltUrl` set by another plugin is seen
@@ -1216,6 +1417,35 @@ describe('build', () => {
     expect(html).toContain('<title>My UI</title>');
   });
 
+  it('copies publicDir next to the files of the catalog, without overwriting them', async () => {
+    const { root } = await makeApp();
+    const outDir = `${root}/zukan-dist`;
+    mkdirSync(`${root}/public/img`, { recursive: true });
+    await writeFile(`${root}/public/worker.js`, 'public');
+    await writeFile(`${root}/public/img/bg.svg`, '<svg/>');
+    const { p } = await bootBuild(root, { build: true });
+    const { builder, zukanEnv } = fakeBuilder('_zukan/zukan-abc.js', { client: { isBuilt: true } });
+    zukanEnv.config!.publicDir = `${root}/public`;
+    const build = builder.build.getMockImplementation()!;
+    builder.build.mockImplementation(async (env) => {
+      mkdirSync(`${outDir}/_zukan`, { recursive: true });
+      await writeFile(`${outDir}/_zukan/worker.js`, 'catalog');
+      return build(env);
+    });
+    await p.buildApp.handler(builder);
+    expect(readFileSync(`${outDir}/_zukan/worker.js`, 'utf-8')).toBe('catalog');
+    expect(readFileSync(`${outDir}/_zukan/img/bg.svg`, 'utf-8')).toBe('<svg/>');
+  });
+
+  // a plugin's `options` hook can replace the input of every environment
+  it('fails when the build of the catalog ends without its entry', async () => {
+    const { root } = await makeApp();
+    const { p } = await bootBuild(root, { build: true });
+    const { builder } = fakeBuilder('_zukan/zukan-abc.js', { client: { isBuilt: true } });
+    builder.build.mockResolvedValue({ output: [{ type: 'chunk', name: 'main' }] } as never);
+    await expect(p.buildApp.handler(builder)).rejects.toThrow('catalog entry was not built');
+  });
+
   const generate = async (env: string, kit?: object) => {
     const { root } = await makeApp();
     const { p } = await bootBuild(root, { build: true }, kit && { plugins: kitPlugins(kit) });
@@ -1250,6 +1480,39 @@ describe('build', () => {
     const app = await generate('client', { appDir: 'kit-app' });
     expect(Object.keys(app.bundle)).toHaveLength(5);
     expect(app.emitFile).not.toHaveBeenCalled();
+  });
+
+  const move = async (bundle: Record<string, object>, base = '/app/') => {
+    const { root } = await makeApp();
+    const { p } = await bootBuild(root, { build: true });
+    const emitFile = vi.fn();
+    await p.generateBundle.handler.call({ environment: { name: 'zukan', config: { base } }, emitFile }, {}, bundle);
+    return { bundle, sources: emitFile.mock.calls.map(([file]) => file.source) };
+  };
+
+  it('keeps a chunk that a plugin emits with a file name of its own', async () => {
+    const { bundle } = await move({ 'sw.js': { type: 'chunk' }, 'a.txt': { type: 'asset', source: 'a' } });
+    expect(Object.keys(bundle)).toEqual(['sw.js']);
+  });
+
+  it('moves a binary file byte for byte, and rewrites a script given as bytes', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0xff]);
+    const { sources } = await move({
+      'assets/a-1.png': { type: 'asset', source: png },
+      'assets/node.js-1.png': { type: 'asset', source: png },
+      'assets/m-1.txt': { type: 'asset', source: 'm' },
+      'assets/lib-1.js': { type: 'asset', source: Buffer.from('fetch(`/app/assets/m-1.txt`)') }
+    });
+    expect(sources).toEqual([png, png, 'm', 'fetch(`./m-1.txt`)']);
+  });
+
+  it("leaves a worker's URLs alone with a relative base, where they are relative already", async () => {
+    const worker = 'new URL(`../assets/m-1.txt`, import.meta.url)';
+    const { sources } = await move(
+      { 'js/w-1.js': { type: 'asset', source: worker }, 'assets/m-1.txt': { type: 'asset', source: 'm' } },
+      './'
+    );
+    expect(sources).toEqual([worker, 'm']);
   });
 
   // `worker.rolldownOptions.output.entryFileNames` can name a worker so
@@ -1408,6 +1671,30 @@ describe('build', () => {
     await p.buildApp.handler(builder);
     const app = { client: [client], every: [client, server] }[which];
     expect(builder.build.mock.calls.map(([env]) => env)).toEqual([...app, zukanEnv]);
+  });
+
+  // SvelteKit leaves its service worker to a later hook
+  it('builds only the catalog when another hook built some of the environments', async () => {
+    const { root } = await makeApp();
+    mkdirSync(`${root}/zukan-dist`);
+    const { p } = await bootBuild(root, { build: true }, { builder: {} });
+    const { builder, zukanEnv } = fakeBuilder('_zukan/zukan-abc.js', {
+      client: { isBuilt: true },
+      serviceWorker: { isBuilt: false }
+    });
+    await p.buildApp.handler(builder);
+    expect(builder.build.mock.calls.map(([env]) => env)).toEqual([zukanEnv]);
+  });
+
+  it('fails with the error of the app, before removing the previous catalog', async () => {
+    const { root } = await makeApp();
+    mkdirSync(`${root}/zukan-dist`);
+    await writeFile(`${root}/zukan-dist/index.html`, 'old');
+    const { p } = await bootBuild(root, { build: true });
+    const { builder } = fakeBuilder('_zukan/zukan-abc.js', { client: { isBuilt: false } });
+    builder.build.mockRejectedValueOnce(new Error('the app does not compile'));
+    await expect(p.buildApp.handler(builder)).rejects.toThrow('the app does not compile');
+    expect(readFileSync(`${root}/zukan-dist/index.html`, 'utf-8')).toBe('old');
   });
 });
 
