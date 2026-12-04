@@ -365,6 +365,22 @@ describe('extractSections', () => {
       expect(extractSections(s, FILE).map((s) => s.title)).toEqual(['a']);
   });
 
+  it.each(['<Style />', '<Script />', '<svelte:head><script src="a.js" /></svelte:head>'])(
+    'does not take %s for the start of a style block or a script',
+    (tag) => {
+      const script =
+        "<script>\n  import Style from './Style.svelte';\n  import Script from './Script.svelte';\n</script>";
+      const section = `<Section title="a">${tag.includes('svelte:head') ? '<p>a</p>' : tag}</Section>`;
+      const head = tag.includes('svelte:head') ? tag : '';
+      const style = '<style lang="scss">\n  $a: red;\n  .x {\n    color: $a;\n  }\n</style>';
+      for (const parts of [
+        [script, head, section, style],
+        [head, section, style, script]
+      ])
+        expect(extractSections(parts.join('\n\n'), FILE).map((s) => s.title)).toEqual(['a']);
+    }
+  );
+
   it('does not take a <style> in an attribute for a style block', () => {
     const source = '<Section title="a"><Code code="<style>" /></Section>\n\n<style>p{}</style>\n';
     expect(extractSections(source, FILE)).toEqual([{ title: 'a', code: '<Code code="<style>" />' }]);
