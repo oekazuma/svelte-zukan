@@ -64,6 +64,14 @@ describe('extractTokens', () => {
     expect(token('background-color', 'bg-primary')?.value).toBe('oklch(0.6 0.2 30)');
   });
 
+  it('resolves @theme inline tokens next to a class with a quote in its name', async () => {
+    const { token } = await load(
+      '@import "tailwindcss";\n@source inline("before:content-[\'x\']");\n' +
+        '@theme inline { --color-brand: var(--brand); }\n:root { --brand: #ff0000; }'
+    );
+    expect(token('background-color', 'bg-brand')?.value).toBe('#ff0000');
+  });
+
   it('resolves @theme inline tokens through a :where(:root) rule', async () => {
     const { token } = await load(
       '@import "tailwindcss";\n:where(:root) { --brand: #ff3e00; }\n@theme inline { --color-primary: var(--brand); }'
@@ -862,6 +870,13 @@ describe('hoistImports', () => {
     expect(hoistImports(unclosed)).toBe(unclosed);
   });
 
+  it('hoists an import after a selector with an escaped quote, bracket or semicolon', () => {
+    for (const selector of [".it\\'s", '.a\\"b', '.a\\(b', '.a\\{b', '.a\\}b', '.a\\;b'])
+      expect(hoistImports(`${selector}{top:0}@import url(a);.x{top:1}`), selector).toBe(
+        `@import url(a);\n${selector}{top:0}.x{top:1}`
+      );
+  });
+
   it('leaves statements in blocks, strings, comments and url() alone', () => {
     const css =
       '/* @import "a"; */@layer l{@import url(b);}.c{content:"@import \\"d\\";";background:url(data:x;@import "e";)}';
@@ -999,6 +1014,8 @@ describe('rootVariables', () => {
       expect(rootVariables(`${selector}{--a:1}`), selector).toEqual({ '--a': '1' });
     }
     expect(rootVariables('.x\\,html{--a:1}')).toEqual({});
+    for (const selector of [".it\\'s", '.a\\"b', '.a\\(b', '.a\\)b', '.a\\{b', '.a\\}b', '.a\\;b', '.a\\/*b'])
+      expect(rootVariables(`${selector}{--a:1}:root{--b:2}`), selector).toEqual({ '--b': '2' });
     // names are unescaped, as `theme.entries()` gives them
     expect(
       rootVariables(':root{--d\\.e:4;--f\\2d g:5;--h\\2e 5:6;--i\\2Dj:7;--k\\.l\\.m:8;--\\1f600:9;--\\1f601:10}')
