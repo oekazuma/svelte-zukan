@@ -482,6 +482,13 @@ describe('extractProps', () => {
     ]);
   });
 
+  it('reads the props next to a self-closing component named Style and a preprocessed style', () => {
+    const rest = '<Style />\n<style lang="scss">\n  $a: red;\n  .x {\n    color: $a;\n  }\n</style>\n';
+    expect(
+      extractProps(ts('  let { a }: { a: string } = $props();', rest), 'A.svelte')?.props.map((p) => [p.name, p.type])
+    ).toEqual([['a', 'string']]);
+  });
+
   it('skips a computed key of the destructuring', () => {
     const found = extractProps(
       ts(`  const key = 'x';
