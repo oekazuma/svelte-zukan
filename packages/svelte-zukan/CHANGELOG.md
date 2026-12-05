@@ -1,5 +1,11 @@
 # svelte-zukan
 
+## 0.17.2
+
+### Patch Changes
+
+- 58b9452: fix: support SvelteKit 3.4.1 in the static catalog. A preview of a component that imports SvelteKit's client runtime, for example through `$app/navigation` or `$app/forms`, failed to load with `__SVELTEKIT_HAS_REROUTE__ is not defined`.
+
 ## 0.17.1
 
 ### Patch Changes
