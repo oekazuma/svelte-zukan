@@ -1132,12 +1132,18 @@ describe('a change while a module is being transformed', () => {
     await start({}, { plugins: [plugin] });
     const old = request();
     await held;
-    send.mockClear();
-    change();
-    await waitForReload();
-    // the reloaded page asks for the module before the transform is done
-    const during = request();
-    release();
+    let during: Promise<string> | undefined;
+    // server.close() in afterEach waits for the held transform
+    try {
+      send.mockClear();
+      change();
+      await waitForReload();
+      // the reloaded page asks for the module before the transform is done
+      during = request();
+    } finally {
+      release();
+      await Promise.allSettled([old, during]);
+    }
     expect(await old).not.toContain(expected);
     expect(await during).toContain(expected);
     expect(await request()).toContain(expected);
@@ -1330,11 +1336,16 @@ describe('Tailwind CSS', () => {
     await withTailwind({ 'app/src/app.css': brand }, { plugins: [plugin] });
     const old = firstSource();
     await held;
-    send.mockClear();
-    writeFileSync(join(tmp, 'app/src/app.css'), brand.replace('#ff3e00', '#000'));
-    await waitForReload();
-    const during = firstSource();
-    release();
+    let during: Promise<string> | undefined;
+    try {
+      send.mockClear();
+      writeFileSync(join(tmp, 'app/src/app.css'), brand.replace('#ff3e00', '#000'));
+      await waitForReload();
+      during = firstSource();
+    } finally {
+      release();
+      await Promise.allSettled([old, during]);
+    }
     expect(await old).toContain('"--color-brand":"#ff3e00"');
     expect(await during).toContain('"--color-brand":"#000"');
     expect(await firstSource()).toContain('"--color-brand":"#000"');
