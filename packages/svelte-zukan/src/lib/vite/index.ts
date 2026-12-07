@@ -734,7 +734,7 @@ export function zukan(options: ZukanOptions = {}): Plugin {
         // relative, so that absolute paths do not end up in the static build
         const searched = groups.map((g) => ({
           group: g.name,
-          dirs: g.dirs.map((dir) => normalizePath(relative(root, dir)) || '.')
+          dirs: g.dirs.map((dir) => normalizePath(relative(root, dir)))
         }));
         // a logo in publicDir is not imported: by its file path it would be served under /public/, which Vite warns about
         // on every request, and by its public URL SvelteKit's asset middleware answers the import with the raw file
