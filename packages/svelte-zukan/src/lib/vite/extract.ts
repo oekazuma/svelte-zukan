@@ -382,8 +382,8 @@ export const normalizeSource = (source: string) => source.replace(/^\uFEFF/, '')
  * Runs before vite-plugin-svelte preprocesses the file, so a `<style>` that does not parse as CSS (e.g. SCSS) is
  * retried with its contents blanked out. Same length, newlines kept: offsets and line numbers still point into
  * `source`. Comments and `<script>` are matched in the same pass and left alone, so a `<style>` written inside them
- * does not start a style block. Only a retry, because the regex would also pair a `<style>` in an attribute or an
- * expression with the file's real `</style>`.
+ * does not start a style block. As in Svelte, `<Style>` is a component, and a self-closing tag has no content. Only a
+ * retry, because the regex would also pair a `<style>` in an attribute or an expression with the file's real `</style>`.
  */
 export function parseSvelte(source: string, filename: string): Ast {
   try {
@@ -391,7 +391,7 @@ export function parseSvelte(source: string, filename: string): Ast {
   } catch {
     return parse(
       source.replace(
-        /<!--[\s\S]*?-->|<script(?=[\s/>])[^>]*>[\s\S]*?<\/script\s*>|(<style(?=[\s/>])[^>]*>)([\s\S]*?)(<\/style\s*>)/gi,
+        /<!--[\s\S]*?-->|<script(?=[\s>])[^>]*(?<!\/)>[\s\S]*?<\/script\s*>|(<style(?=[\s>])[^>]*(?<!\/)>)([\s\S]*?)(<\/style\s*>)/g,
         (match, open?: string, css?: string, close?: string) =>
           open === undefined ? match : open + css!.replace(/[^\r\n]/g, ' ') + close
       ),
