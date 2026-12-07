@@ -141,7 +141,10 @@ function verbatimOf(value: unknown, lf: string, out: Node[] = []): Node[] {
   return out;
 }
 
-/** a block as written, its lines after the first without the indentation they share, but for those a string goes on to */
+/**
+ * a block or literal as written, its lines after the first without the indentation they share, but for those a string
+ * goes on to: every line of a string or template literal (a regex has one)
+ */
 function blockOf(lf: string, block: Node, verbatim: Node[]) {
   let at = block.start;
   const lines = lf
@@ -218,12 +221,7 @@ function scopeOf(file: string, lf: string, body: Node[], comments: Comment[], pk
       for (const [r, s] of [...kept, ...replaced].sort((a, b) => a[0].start - b[0].start)) {
         // a type parameter inside a template literal type stays as written, and so does what is inside a block
         if (r.start < at) continue;
-        out +=
-          collapse(lf.slice(at, r.start), type) +
-          (s ??
-            (r.type === 'BlockStatement' || r.type === 'ClassBody'
-              ? blockOf(lf, r, verbatim)
-              : lf.slice(r.start, r.end)));
+        out += collapse(lf.slice(at, r.start), type) + (s ?? blockOf(lf, r, verbatim));
         at = r.end;
       }
       return (out + collapse(lf.slice(at, n.end), type)).trim();
