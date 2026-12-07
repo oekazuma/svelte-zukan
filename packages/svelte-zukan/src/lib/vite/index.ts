@@ -894,6 +894,14 @@ export function zukan(options: ZukanOptions = {}): Plugin {
     },
     hotUpdate({ type, file, modules, timestamp, read }) {
       const { moduleGraph } = this.environment;
+      // twice, as Vite does for a file that changes: an HMR invalidation alone leaves the result of a transform that is
+      // running in place, which began before the change
+      const invalidate = (mods: Iterable<(typeof modules)[number]>) => {
+        for (const mod of mods) {
+          moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+          moduleGraph.invalidateModule(mod);
+        }
+      };
       // the metadata of an entry depends on its catalog file and its .md, which the component's module does not track
       const metas = () => [...moduleGraph.idToModuleMap.values()].filter((m) => m.id?.startsWith('\0' + META));
       let targets: Iterable<(typeof modules)[number]>;
@@ -932,9 +940,11 @@ export function zukan(options: ZukanOptions = {}): Plugin {
               const json = JSON.stringify(sources);
               if (json === served) return;
               served = json;
-              for (const mod of moduleGraph.idToModuleMap.values())
-                if (mod.id === '\0' + TAILWIND || mod.id?.startsWith('\0' + TAILWIND_SOURCE))
-                  moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+              invalidate(
+                [...moduleGraph.idToModuleMap.values()].filter(
+                  (mod) => mod.id === '\0' + TAILWIND || mod.id?.startsWith('\0' + TAILWIND_SOURCE)
+                )
+              );
               env.hot.send({ type: 'custom', event: 'zukan:reload' });
             })
             .catch((e) =>
@@ -953,8 +963,7 @@ export function zukan(options: ZukanOptions = {}): Plugin {
             .catch(() => {});
         // a stylesheet only the catalog imports can be a failed file too
         if (failed.delete(normalizePath(file)) || resolvedFailed.length) {
-          for (const mod of [...resolvedFailed, ...metas()])
-            moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+          invalidate([...resolvedFailed, ...metas()]);
           this.environment.hot.send({ type: 'custom', event: 'zukan:reload' });
           return appModules();
         }
@@ -983,8 +992,7 @@ export function zukan(options: ZukanOptions = {}): Plugin {
         // catalog file next to it; the app's own handling of the file goes on
         const list = moduleGraph.getModuleById('\0' + CATALOG);
         if (!list || this.environment.config.consumer !== 'client') return;
-        for (const mod of [list, ...metas(), ...resolvedFailed])
-          moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+        invalidate([list, ...metas(), ...resolvedFailed]);
         this.environment.hot.send({ type: 'custom', event: 'zukan:reload' });
         return resolvedFailed.length ? appModules() : undefined;
       } else if (
@@ -1000,12 +1008,12 @@ export function zukan(options: ZukanOptions = {}): Plugin {
         const affected = new Set([...changed, ...(propsDeps.get(normalized) ?? [])]);
         const before = [...affected].map((c) => servedProps.get(c));
         if ([...affected].every((c, i) => JSON.stringify(readProps(c)) === before[i])) return;
-        for (const mod of metas()) moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+        invalidate(metas());
         this.environment.hot.send({ type: 'custom', event: 'zukan:reload' });
         return;
       } else return;
 
-      for (const mod of targets) moduleGraph.invalidateModule(mod, new Set(), timestamp, true);
+      invalidate(targets);
       if (this.environment.config.consumer !== 'client') return;
       // not `full-reload`: that would also reload the app's tabs on the same dev server
       this.environment.hot.send({ type: 'custom', event: 'zukan:reload' });

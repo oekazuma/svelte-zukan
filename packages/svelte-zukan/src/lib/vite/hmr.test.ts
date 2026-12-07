@@ -9,7 +9,7 @@ import { createServer, normalizePath, type InlineConfig, type Plugin, type ViteD
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { zukan } from './index.js';
 import { findPackage } from './tailwind-load.js';
-import { ENTRY, TAILWIND, TAILWIND_SOURCE, metaId } from './virtual.js';
+import { CATALOG, ENTRY, META, TAILWIND, TAILWIND_SOURCE, metaId } from './virtual.js';
 
 let tmp: string;
 let server: ViteDevServer;
@@ -75,6 +75,23 @@ const fullReloads = () =>
 const waitForReload = () => expect.poll(reloaded, { timeout: 10_000 }).toBe(true);
 /** Vite's watcher drops a change of a file within 50 ms of the last one */
 const settle = () => new Promise((r) => setTimeout(r, 200));
+
+/** a plugin that holds the first transform of a module whose id contains `part`, from `held` until `release()` */
+function holdTransform(part: string) {
+  const held = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let first = true;
+  const plugin: Plugin = {
+    name: 'hold',
+    async transform(_, id) {
+      if (!first || !id.includes(part)) return;
+      first = false;
+      held.resolve();
+      await released.promise;
+    }
+  };
+  return { plugin, held: held.promise, release: released.resolve };
+}
 
 it('lists the catalog files', { timeout: 15_000 }, async () => {
   expect(await list()).toContain('A.zukan.svelte');
@@ -1086,6 +1103,53 @@ it('a component created next to a served catalog file gets its props table', { t
   expect(await meta('app/A')).toContain('"name":"a","type":"number"');
 });
 
+describe('a change while a module is being transformed', () => {
+  const src = (file: string) => join(tmp, 'app/src', file);
+
+  it.each([
+    ['a component created', list, () => writeFileSync(src('New.svelte'), '<p>new</p>'), 'New.svelte'],
+    [
+      'a catalog file created',
+      list,
+      () => writeFileSync(src('B.zukan.svelte'), '<Section title="B"><p>b</p></Section>'),
+      'B.zukan.svelte'
+    ],
+    ['an .md created', () => meta('app/A'), () => writeFileSync(src('A.zukan.md'), 'some *words*'), '<em>words</em>'],
+    [
+      'a props type edited',
+      () => meta('app/A'),
+      () => writeFileSync(src('props.ts'), 'export type Props = { a: string };\n'),
+      '"name":"a","type":"string"'
+    ]
+  ])('is not lost: %s', { timeout: 25_000 }, async (_, request, change, expected) => {
+    writeFileSync(src('props.ts'), 'export type Props = { a: number };\n');
+    writeFileSync(
+      src('A.svelte'),
+      '<script lang="ts">\n  import type { Props } from "./props";\n  let { a }: Props = $props();\n</script>'
+    );
+    const { plugin, held, release } = holdTransform(request === list ? CATALOG : META);
+    await server.close();
+    await start({}, { plugins: [plugin] });
+    const old = request();
+    await held;
+    let during: Promise<string> | undefined;
+    // server.close() in afterEach waits for the held transform
+    try {
+      send.mockClear();
+      change();
+      await waitForReload();
+      // the reloaded page asks for the module before the transform is done
+      during = request();
+    } finally {
+      release();
+      await Promise.allSettled([old, during]);
+    }
+    expect(await old).not.toContain(expected);
+    expect(await during).toContain(expected);
+    expect(await request()).toContain(expected);
+  });
+});
+
 it('files that the list leaves out do not reload the catalog', { timeout: 15_000 }, async () => {
   await list();
   send.mockClear();
@@ -1265,6 +1329,26 @@ describe('Tailwind CSS', () => {
     expect(await firstSource()).toContain('"--color-brand":"#000"');
     // another URL would load the app's module a second time, with a state of its own
     expect(await transform('/src/main.js')).not.toContain('?t=');
+  });
+
+  it('does not lose a change while the data is being transformed', { timeout: 30_000 }, async () => {
+    const { plugin, held, release } = holdTransform(TAILWIND_SOURCE);
+    await withTailwind({ 'app/src/app.css': brand }, { plugins: [plugin] });
+    const old = firstSource();
+    await held;
+    let during: Promise<string> | undefined;
+    try {
+      send.mockClear();
+      writeFileSync(join(tmp, 'app/src/app.css'), brand.replace('#ff3e00', '#000'));
+      await waitForReload();
+      during = firstSource();
+    } finally {
+      release();
+      await Promise.allSettled([old, during]);
+    }
+    expect(await old).toContain('"--color-brand":"#ff3e00"');
+    expect(await during).toContain('"--color-brand":"#000"');
+    expect(await firstSource()).toContain('"--color-brand":"#000"');
   });
 
   it('does not reload when the data did not change', { timeout: 30_000 }, async () => {
