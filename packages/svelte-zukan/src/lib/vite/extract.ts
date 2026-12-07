@@ -222,8 +222,10 @@ function sectionNames(ast: Ast) {
   const names = new Set<string>();
   for (const n of [...(ast.module?.content.body ?? []), ...(ast.instance?.content.body ?? [])] as unknown as Node[]) {
     if (n.type !== 'ImportDeclaration' || (n.source as { value: string }).value !== 'svelte-zukan') continue;
-    for (const s of n.specifiers as { type: string; imported?: { name?: string }; local: { name: string } }[])
-      if (s.type === 'ImportSpecifier' && s.imported?.name === 'Section') names.add(s.local.name);
+    // `import { 'Section' as X }` names it with a string literal
+    for (const s of n.specifiers as { type: string; imported?: Node; local: Node }[])
+      if (s.type === 'ImportSpecifier' && (s.imported?.name ?? s.imported?.value) === 'Section')
+        names.add(s.local.name as string);
       else if (s.type === 'ImportNamespaceSpecifier') names.add(`${s.local.name}.Section`);
   }
   return names.size ? names : new Set(['Section']);
@@ -236,6 +238,20 @@ function scriptTagOf(script: { attributes: unknown[] } | null | undefined, modul
     return a ? ` ${source.slice(a.start, a.end)}` : '';
   };
   return `<script${module ? ' module' : ''}${attr('lang')}${attr('generics')}>`;
+}
+
+/** the names the `generics` of a script tag read, such as `Item` of `T extends Item` */
+function genericsUses(script: { attributes: unknown[] } | null | undefined) {
+  const value = (script?.attributes as Node[] | undefined)?.find((a) => a.name === 'generics')?.value;
+  if (!Array.isArray(value)) return [];
+  // Svelte keeps the attribute as text, and does not check that it parses
+  try {
+    const alias = parse(`<script lang="ts">type _<${(value[0] as Node).data}> = 0;</script>`, { modern: true })
+      .instance!.content.body[0] as unknown as Node;
+    return [...identifiersOf(alias.typeParameters, undefined, undefined, new Set(ownParams(alias)))];
+  } catch {
+    return [];
+  }
 }
 
 function lineOf(source: string, pos: number) {
@@ -288,12 +304,13 @@ function sectionsFrom(ast: Ast, source: string, filename: string): ZukanSection[
     const content = script?.content as unknown as Node | undefined;
     const lead = content && source.slice(content.start, content.end).match(/^[ \t]+(?=[^\s*])/m)?.[0];
     const indent = lead?.startsWith('\t') ? '\t' : '  ';
+    const tagUses = genericsUses(script);
     return ((script?.content.body ?? []) as unknown as Node[])
       .filter(
         (n) =>
-          (n.type === 'ImportDeclaration' && (n.source as { value: string }).value !== 'svelte-zukan') ||
           (n.type === 'ExportNamedDeclaration' && n.declaration) ||
           [
+            'ImportDeclaration',
             'VariableDeclaration',
             'FunctionDeclaration',
             'TSDeclareFunction',
@@ -311,7 +328,8 @@ function sectionsFrom(ast: Ast, source: string, filename: string): ZukanSection[
         store: (name: string) =>
           !RUNE_NAMES.has(name) ||
           !isRuneDeclaration((node.type === 'ExportNamedDeclaration' ? node.declaration : node) as Node),
-        uses: identifiersOf(node),
+        // a block shows its tag, so each definition in it needs what the tag reads
+        uses: new Set([...tagUses, ...identifiersOf(node)]),
         text: codeOf(node.start, node.end, indent)
       }));
   };
@@ -373,10 +391,10 @@ function sectionsFrom(ast: Ast, source: string, filename: string): ZukanSection[
 }
 
 /**
- * `parse` drops a leading byte order mark, so the source it reports offsets into has none. Windows checkouts are often
- * CRLF; the code view joins its parts with \n.
+ * `parse` drops one leading byte order mark and reports offsets into the rest, so none may be left for it to drop.
+ * Windows checkouts are often CRLF; the code view joins its parts with \n.
  */
-export const normalizeSource = (source: string) => source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+export const normalizeSource = (source: string) => source.replace(/^\uFEFF+/, '').replace(/\r\n?/g, '\n');
 
 /**
  * Runs before vite-plugin-svelte preprocesses the file, so a `<style>` that does not parse as CSS (e.g. SCSS) is

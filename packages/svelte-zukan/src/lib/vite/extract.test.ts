@@ -429,6 +429,21 @@ describe('extractSections', () => {
     expect(extractSections(source, FILE)).toEqual([{ title: 'a', code: '<A />' }]);
   });
 
+  it('detects Section imported by a string name', () => {
+    const source = `<script>
+  import { 'Section' as Example } from 'svelte-zukan';
+</script>
+
+<Example title="a"><A /></Example>`;
+    expect(extractSections(source, FILE)).toEqual([{ title: 'a', code: '<A />' }]);
+  });
+
+  it('shows the import of Section only when the section reads it as a value', () => {
+    const script = "  import { Section } from 'svelte-zukan';\n  import Show from './Show.svelte';";
+    expect(codeOf(script, '<Show of={Section} />')).toBe(`<script>\n${script}\n</script>\n\n<Show of={Section} />`);
+    expect(codeOf(script, '<Show />')).toBe(`<script>\n  import Show from './Show.svelte';\n</script>\n\n<Show />`);
+  });
+
   it('an own component named Section is not a section when the import is aliased', () => {
     const source = `<script>
   import { Section as Example } from 'svelte-zukan';
@@ -593,6 +608,11 @@ describe('extractSections', () => {
     const source = '<script>\n  const a = 1;\n</script>\n\n<Section title="A">\n  <b>{a}</b>\n</Section>';
     expect(extractSections('\uFEFF' + source, FILE)).toEqual(extractSections(source, FILE));
     expect(() => extractSections('\uFEFF<p></p>\n<Section><A /></Section>', FILE)).toThrow(/Button\.zukan\.svelte:2 /);
+  });
+
+  it('gives the same code for a file that starts with two byte order marks', () => {
+    const source = '<script>\n  const a = 1;\n</script>\n\n<Section title="A">\n  <b>{a}</b>\n</Section>';
+    expect(extractSections('\uFEFF\uFEFF' + source, FILE)).toEqual(extractSections(source, FILE));
   });
 
   it('includes TypeScript types the section uses', () => {
@@ -846,6 +866,23 @@ describe('extractSections', () => {
 
 <Section title="a"><A {items} /></Section>`;
     expect(extractSections(source, FILE)[0].code).toMatch(/^<script lang="ts" generics="T">\n/);
+  });
+
+  it.each([
+    ['an import', '', "  import type { Item } from './types';\n"],
+    ['a module script type', '<script module lang="ts">\n  type Item = { id: number };\n</script>\n\n', '']
+  ])('includes %s the generics of a shown script tag use', (_, module, item) => {
+    const tag = '<script lang="ts" generics="T extends Item, K extends keyof T">';
+    const source = (body: string) =>
+      `${module}${tag}\n${item}  let { items }: { items: T[] } = $props();\n  const label = 'x';\n</script>\n\n<Section title="a">${body}</Section>`;
+    const moduleBlock = module ? `${module.trimEnd()}\n\n` : '';
+    expect(extractSections(source('<List {items} />'), FILE)[0].code).toBe(
+      `${moduleBlock}${tag}\n${item}  let { items }: { items: T[] } = $props();\n</script>\n\n<List {items} />`
+    );
+    expect(extractSections(source('{label}'), FILE)[0].code).toBe(
+      `${moduleBlock}${tag}\n${item}  const label = 'x';\n</script>\n\n{label}`
+    );
+    expect(extractSections(source('<p></p>'), FILE)[0].code).toBe('<p></p>');
   });
 
   it('keeps the quotes of the script attributes', () => {
