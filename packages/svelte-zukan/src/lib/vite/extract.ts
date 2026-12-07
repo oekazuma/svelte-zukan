@@ -94,7 +94,7 @@ function namesFor(node: Node, key: string): string[] {
           ? patternNames(node.error as Node)
           : [];
     case 'SnippetBlock':
-      return key === 'expression' ? [] : (node.parameters as Node[]).flatMap((p) => patternNames(p));
+      return (node.parameters as Node[]).flatMap((p) => patternNames(p));
     case 'ArrowFunctionExpression':
     case 'FunctionDeclaration':
     case 'TSDeclareFunction':
@@ -139,7 +139,7 @@ function identifiersOf(
   typeParams: ReadonlySet<string> = new Set()
 ) {
   if (Array.isArray(value)) {
-    // `{@const}` and a declaration in a block are seen by everything next to them
+    // `{@const}`, a snippet's name and a declaration in a block are seen by everything next to them
     const local = (value as (Node | null)[]).flatMap((n) =>
       n?.type === 'ConstTag'
         ? declaredNames(n.declaration as Node)
@@ -169,8 +169,6 @@ function identifiersOf(
     // `obj.label`, `{ label: 1 }`, `import { format as fmt }`, `import.meta`, `NS.Type`, `enum E { A }`,
     // `outer: for (…) break outer` and `[x: number]` name no variable
     if (key === 'property' && n.type === 'MemberExpression' && !n.computed) continue;
-    // a snippet's name declares it, and the list around it sees that name
-    if (key === 'expression' && n.type === 'SnippetBlock') continue;
     if (
       n.type === 'MetaProperty' ||
       (key === 'imported' && n.type === 'ImportSpecifier') ||
@@ -354,9 +352,8 @@ function sectionsFrom(ast: Ast, source: string, filename: string): ZukanSection[
     const attr = (section.attributes as Node[]).find((a) => a.name === 'title');
     const value = attr?.value as Node[] | true | undefined;
     if (!attr) fail(section.start, `<${name}> needs a title`);
-    // `title` alone (value `true`) and `title=""` (no Text node) are both empty
-    if (value === true || (Array.isArray(value) && !value.length))
-      fail(section.start, `<${name}> title must not be empty`);
+    // `title` alone has the value `true`; `title=""` is one empty Text node, which the check of the text below catches
+    if (value === true) fail(section.start, `<${name}> title must not be empty`);
     if (!Array.isArray(value) || value.length !== 1 || value[0].type !== 'Text')
       fail(section.start, `<${name}> title must be a static string`);
     const title = (value as unknown as { data: string }[])[0].data;
