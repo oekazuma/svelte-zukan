@@ -1090,6 +1090,42 @@ describe('hotUpdate of the catalog list', () => {
     expect(ctx.environment.hot.send).toHaveBeenCalledWith({ type: 'custom', event: 'zukan:reload' });
   });
 
+  it('forgets the props type files of a deleted component once its metadata is loaded again', async () => {
+    const { root } = await makeApp();
+    await writeFile(`${root}/src/types.ts`, 'export type Props = { a: number };');
+    await writeFile(
+      `${root}/src/A.svelte`,
+      `<script lang="ts">import type { Props } from './types'; let { a }: Props = $props();</script>`
+    );
+    const { p } = boot(root);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    rmSync(`${root}/src/A.svelte`);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    await writeFile(`${root}/src/types.ts`, 'export type Props = { a: string };');
+    const ctx = {
+      environment: {
+        config: { consumer: 'client' },
+        hot: { send: vi.fn() },
+        moduleGraph: { getModuleById: vi.fn(), idToModuleMap: new Map(), invalidateModule: vi.fn() }
+      }
+    };
+    p.hotUpdate.call(ctx, { type: 'update', file: `${root}/src/types.ts`, modules: [], timestamp: 1 });
+    expect(ctx.environment.hot.send).not.toHaveBeenCalled();
+  });
+
+  it('watches a missing component outside the root that a props type is imported from by its own name', async () => {
+    const { root, outside } = await makeApp();
+    await writeFile(
+      `${root}/src/A.svelte`,
+      `<script lang="ts">import type { Props } from '../../outside/Base.svelte'; let { a }: Props = $props();</script>`
+    );
+    const { p } = boot(root);
+    const server = fakeServer(root);
+    p.configureServer(server);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    expect(server.watcher.add).toHaveBeenLastCalledWith([`${outside}/Base.svelte`]);
+  });
+
   it('watches a missing props type file of a linked groups dir by its real path, and reloads once it is there', async () => {
     const { tmp, root } = await makeApp();
     mkdirSync(`${tmp}/ui/src`, { recursive: true });
@@ -1104,8 +1140,9 @@ describe('hotUpdate of the catalog list', () => {
     const server = fakeServer(root);
     p.configureServer(server);
     p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('ui/B'));
-    // Vite's watcher ignores node_modules
-    expect(server.watcher.add).toHaveBeenLastCalledWith(expect.arrayContaining([`${tmp}/ui/types.ts`]));
+    // Vite's watcher ignores node_modules; of the files `../types` may be, only the first, as the watcher reports one
+    // missing name per directory
+    expect(server.watcher.add).toHaveBeenLastCalledWith([`${tmp}/ui/types.ts`]);
     await writeFile(`${tmp}/ui/types.ts`, 'export type Props = { a: number };');
     const ctx = {
       environment: {

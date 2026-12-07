@@ -267,8 +267,20 @@ export function zukan(options: ZukanOptions = {}): Plugin {
       propsDeps.get(key)!.add(component);
     }
     // not `addWatchFile`: like Tailwind's dependencies, the file would become an import of the meta module, and an
-    // edit of it would end in `full-reload`; the root is watched already
-    const outside = deps.filter((file) => !isInside(file, root));
+    // edit of it would end in `full-reload`; the root is watched already. Off macOS's FSEvents, Vite's watcher reports
+    // the creation of a missing file only for the first missing name it was given in a directory, for as long as it
+    // runs, and gives one in a missing directory to the directory above it: so only the candidate read first, or a
+    // component, which is created as `Base.svelte` rather than as the `Base.svelte.ts` read before it
+    const dirs = new Set<string>();
+    const svelteFirst = deps.toSorted((a, b) => Number(b.endsWith('.svelte')) - Number(a.endsWith('.svelte')));
+    const outside = svelteFirst.filter((file) => {
+      if (isInside(file, root)) return false;
+      if (existsSync(file)) return true;
+      const dir = dirname(file);
+      if (dirs.has(dir) || !existsSync(dir)) return false;
+      dirs.add(dir);
+      return true;
+    });
     if (outside.length) watcher?.add(outside);
     return found;
   };
@@ -674,11 +686,9 @@ export function zukan(options: ZukanOptions = {}): Plugin {
           if (!serving) throw e;
           error = messageOf(e);
         }
-        const component = componentFileOf(item.file);
-        let found = null;
         // not `addWatchFile`: the component would become an import of the meta module, and deleting it would end in
         // `full-reload`; `hotUpdate` compares its props itself, and the scanned directories are watched
-        if (existsExactly(component)) found = readProps(normalizePath(component));
+        const found = readProps(normalizePath(componentFileOf(item.file)));
         const meta = {
           sections,
           doc,
