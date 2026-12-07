@@ -403,6 +403,15 @@ export default plugin.withOptions(
     for (const { tokens } of result.categories) for (const t of tokens) expect(t.value.trim()).not.toBe('');
   });
 
+  it('leaves no gap where a variable with an empty value was', async () => {
+    const { token } = await load(
+      '@import "tailwindcss";\n:root { --empty: ; }\n' +
+        '@theme inline { --spacing-x: var(--empty) var(--empty) 1px; --spacing-y: var(--empty) var(--empty); }'
+    );
+    expect(token('padding', 'p-x')?.value).toBe('1px');
+    expect(token('padding', 'p-y')?.value).toBe('none');
+  });
+
   it('collapses line breaks and indentation in values', async () => {
     const { result, token } = await load('@import "tailwindcss";');
     const family = token('font-family', 'font-mono');
@@ -601,6 +610,12 @@ export default plugin.withOptions(
       expect(width.indexOf('w-px')).toBe(width.indexOf('w-0') + 1);
     });
 
+    it('orders a calc() line height without a unit among the numbers', async () => {
+      const { result } = await load('@import "tailwindcss"; @theme { --leading-x: calc(3 / 2); }');
+      const leading = classes(result, 'line-height');
+      expect(leading.indexOf('leading-x')).toBe(leading.indexOf('leading-normal') + 1);
+    });
+
     it('orders radii computed with calc() sums among the defaults', async () => {
       const { result } = await load(
         '@import "tailwindcss";\n:root { --radius: 0.625rem; }\n@theme inline { --radius-sm: calc(var(--radius) - 4px);' +
@@ -734,6 +749,16 @@ describe('sizeOf', () => {
     expect(sizeOf('+1.5', 'line-height')).toBe(24);
     expect(sizeOf('+40%', 'opacity')).toBe(0.4);
     expect(sizeOf('700', 'font-weight')).toBe(700);
+  });
+
+  it('reads a line height without a unit as a multiple of the 16px base, in calc() too', () => {
+    expect(sizeOf('calc(1.5 / 1)', 'line-height')).toBe(24);
+    expect(sizeOf('calc(3 / 2)', 'line-height')).toBe(24);
+    expect(sizeOf('1e1', 'line-height')).toBe(160);
+    expect(sizeOf('calc(1.5 * 1rem)', 'line-height')).toBe(24);
+    expect(sizeOf('calc(0.25rem * 6)', 'line-height')).toBe(24);
+    expect(sizeOf('1e1px', 'line-height')).toBe(10);
+    expect(sizeOf('calc(3 / 2)', 'width')).toBe(1.5);
   });
 
   it('gives up on values that need a browser', () => {
@@ -905,6 +930,14 @@ describe('rootVariables', () => {
     ).toEqual({ '--a': '1', '--b': '2', '--e': '5' });
   });
 
+  it('reads no variables from a root rule nested in another rule', () => {
+    expect(
+      rootVariables(
+        ':root{--x:1}.dark{:root{--x:2}@layer a{:root{--y:2}}@supports (color: color-mix(in lab, red, red)){:root{--z:3}}}'
+      )
+    ).toEqual({ '--x': '1' });
+  });
+
   it("reads Tailwind's theme rule, not the project's, for the theme only", () => {
     expect(rootVariables(':root{--a:1}\n:root, :host{--a:2}\n:root, :host{--a:3}', true)).toEqual({ '--a': '2' });
   });
@@ -1056,5 +1089,9 @@ describe('resolveValue', () => {
     expect(resolveValue('var(--u)', {})).toBe('var(--u)');
     expect(resolveValue('1px var(--u) var(--v, 2px)', {})).toBe('1px var(--u) 2px');
     expect(resolveValue('var(--x)', { '--x': 'var(--x)' })).toBe('var(--x)');
+  });
+
+  it('drops the gap a variable with an empty value leaves', () => {
+    expect(resolveValue('calc(1rem var(--e) * 2)', { '--e': '' })).toBe('calc(1rem * 2)');
   });
 });

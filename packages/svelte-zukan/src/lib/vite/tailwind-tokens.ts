@@ -8,7 +8,7 @@ export type DesignSystemLike = {
   candidatesToCss(classes: string[]): (string | null)[];
 };
 
-/** `atRules` are the preludes of the at-rules around the rule, outermost first */
+/** `atRules` are the preludes around the rule, outermost first: of the at-rules, and of the rules a nested rule is in */
 export type CssRule = { selector: string; atRules: string[]; declarations: [property: string, value: string][] };
 
 // Tailwind serializes multi-line values (font stacks, shadows) with line breaks and indentation.
@@ -109,11 +109,7 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
         const around = prelude === COLOR_MIX_SUPPORTS ? (stack.at(-1)?.rule ?? null) : null;
         stack.push({ prelude, rule: around, layer });
       } else {
-        const rule: CssRule = {
-          selector: prelude,
-          atRules: stack.filter((f) => !f.rule).map((f) => f.prelude),
-          declarations: []
-        };
+        const rule: CssRule = { selector: prelude, atRules: stack.map((f) => f.prelude), declarations: [] };
         rules.push(rule);
         ranks?.set(rule, [...stack.flatMap((f) => f.layer?.places ?? []), Infinity]);
         stack.push({ prelude, rule });
@@ -257,14 +253,13 @@ function varName(inner: string): string {
 export function resolveValue(value: string, known: Record<string, string>, seen: string[] = []): string {
   let out = '';
   let from = 0;
-  let fell = false;
   for (;;) {
     const at = value.indexOf('var(', from);
     const close = at < 0 ? -1 : closeParen(value, at + 3);
     if (close < 0) {
       out += value.slice(from);
-      // an empty fallback (`var(--tw-blur,)`) leaves a doubled space behind
-      return fell ? out.replace(/\s+/g, ' ').trim() : out;
+      // an empty value or fallback (`var(--tw-blur,)`) leaves a doubled space behind
+      return collapse(out);
     }
     const inner = value.slice(at + 4, close);
     const name = varName(inner);
@@ -274,7 +269,6 @@ export function resolveValue(value: string, known: Record<string, string>, seen:
       text = resolveValue(known[name], known, [...seen, name]);
     } else if (comma >= 0) {
       text = resolveValue(inner.slice(comma + 1).trim(), known, seen);
-      fell = true;
     }
     out += value.slice(from, at) + text;
     from = close + 1;
@@ -446,7 +440,6 @@ function operand(text: string): number | null {
 export function sizeOf(value: string, property: string): number | null {
   // `none` and `shadow-none`'s `0 0 #0000`
   if (/^(none|0(px)?( 0(px)?)* #0000)$/.test(value)) return 0;
-  if (property === 'line-height' && /^[+-]?[\d.]+$/.test(value)) return Number(value) * 16;
   // the default scale is in percent, a project's opacity often a plain number
   if (property === 'opacity' && /^[+-]?[\d.]+%$/.test(value)) return parseFloat(value) / 100;
   const calc = /^calc\((.+)\)$/.exec(value);
@@ -462,7 +455,9 @@ export function sizeOf(value: string, property: string): number | null {
     else if (parts[i] === '/') term /= next;
     else [sum, term] = [sum + term, parts[i] === '+' ? next : -next];
   }
-  return term === null ? null : sum + term;
+  // a length ends in a unit after a digit, unlike `1e1` or `infinity`
+  const multiple = property === 'line-height' && !parts.some((p) => /\d[a-z]+$/i.test(p));
+  return term === null ? null : (sum + term) * (multiple ? 16 : 1);
 }
 
 /** `index` is the token's place in the theme, -1 outside it; `size` is from `sizeOf` */
