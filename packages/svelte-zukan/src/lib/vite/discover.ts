@@ -52,7 +52,7 @@ const readPackage = (dir: string): { name?: string; dependencies?: object; devDe
   const file = join(dir, 'package.json');
   if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, 'utf-8'));
+    return JSON.parse(readFileSync(file, 'utf-8')) ?? {};
   } catch (e) {
     throw new Error(`svelte-zukan: failed to parse ${normalizePath(file)}: ${(e as Error).message}`, { cause: e });
   }

@@ -384,7 +384,7 @@ describe('extractProps', () => {
       ['a', `'x   y' | "p  q"`, "'x   y'"],
       ['b', 'string', '`x\n    y`'],
       ['c', 'string | number', "'\\n  '"],
-      ['onpick', '( item: string ) => void', null],
+      ['onpick', '(item: string) => void', null],
       ['size', 'string', "'md'"]
     ]);
   });
@@ -579,6 +579,43 @@ describe('extractProps', () => {
       '({ a: 1 } & { b: 2 })[]',
       "Record<string, ('x' | 'y')[]>"
     ]);
+  });
+
+  it('drops the white space inside brackets and before a separator of a type, but not of a default', () => {
+    const found = extractProps(
+      ts(`  type Wrap<T> = { w?: Array< T > };
+  let { a, b, c, d, e, f, g, n = 1 < 2, w }: {
+    a?: Array< 'a' | 'b' >;
+    b?: Map<
+      string,
+      | 'x'
+      | 'y'
+    >;
+    c?: (
+      value: 'a' | 'b'
+    ) => void;
+    d?: [ string , number ];
+    e(): void ;
+    f?: 'a ( b' | \`< \${string} >\`;
+    g?: { a(): void ; b: 1 };
+    n?: boolean;
+  } & Wrap< 'p' | 'q' > = $props();`),
+      'A.svelte'
+    )!;
+    expect(found.props.map((p) => [p.name, p.type, p.default])).toEqual([
+      ['a', "Array<'a' | 'b'>", null],
+      ['b', "Map<string, 'x' | 'y'>", null],
+      ['c', "(value: 'a' | 'b') => void", null],
+      ['d', '[string, number]', null],
+      ['e', 'e(): void', null],
+      ['f', "'a ( b' | `< ${string} >`", null],
+      ['g', '{ a(): void; b: 1 }', null],
+      ['n', 'boolean', '1 < 2'],
+      ['w', "Array<'p' | 'q'>", null]
+    ]);
+    expect(extractProps(ts("  let { a }: Array< 'a' | 'b' > | null = $props();"), 'A.svelte')!.typeName).toBe(
+      "Array<'a' | 'b'> | null"
+    );
   });
 
   it('reads a JSDoc written on the line of the member before', () => {
@@ -1190,6 +1227,40 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     write('node_modules/plain/index.d.ts', 'export type Props = { size?: number };\n');
     const file = component("  import type { Props } from 'plain';\n  let { size }: Props = $props();");
     expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
+  });
+
+  it('reads the types and subpaths of a package whose exports are an empty string, as without exports', () => {
+    write('node_modules/plain/package.json', JSON.stringify({ exports: '', types: './types.d.ts' }));
+    write('node_modules/plain/types.d.ts', 'export type Props = { size?: number };\n');
+    write('node_modules/plain/sub.d.ts', 'export type Sub = { gap?: string };\n');
+    const file = component(
+      "  import type { Props } from 'plain';\n  import type { Sub } from 'plain/sub';\n  let { size, gap }: Props & Sub = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
+      ['size', 'number'],
+      ['gap', 'string']
+    ]);
+  });
+
+  it('reads a package whose package.json is null as one without fields', () => {
+    write('node_modules/plain/package.json', 'null');
+    write('node_modules/plain/index.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain';\n  let { size }: Props = $props();");
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', 'number']]);
+  });
+
+  it('reads `pkg/` as the root of the package', () => {
+    write('node_modules/plain/package.json', JSON.stringify({ types: './types.d.ts' }));
+    write('node_modules/plain/types.d.ts', 'export type Props = { size?: number };\n');
+    write('node_modules/@scope/kit/package.json', JSON.stringify({ exports: { '.': { types: './types.d.ts' } } }));
+    write('node_modules/@scope/kit/types.d.ts', 'export type Kit = { gap?: string };\n');
+    const file = component(
+      "  import type { Props } from 'plain/';\n  import type { Kit } from '@scope/kit/';\n  let { size, gap }: Props & Kit = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([
+      ['size', 'number'],
+      ['gap', 'string']
+    ]);
   });
 
   it('reads a subpath from the first file there is of a pattern with an array', () => {
