@@ -74,7 +74,7 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
     }
     return { name: path!, places };
   };
-  const layerName = (prelude: string) => prelude.slice(6).trim();
+  const layerName = (prelude: string) => prelude.slice(6);
 
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
@@ -97,9 +97,10 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
     } else if (c === ';') {
       const statement = buf.trim().replace(/\s+/g, ' ');
       if (/^@layer\s/.test(statement)) for (const name of layerName(statement).split(',')) declareLayer(name.trim());
-      // the stylesheet an unconditional `@import … layer(x)` loads is not here, but it declares the layer
-      const imported = /^@import (?:url\([^)]*\)|"[^"]*"|'[^']*') layer(?:\(([^)]*)\))?$/.exec(statement);
-      if (imported) declareLayer(imported[1]?.trim() ?? '');
+      // the stylesheet an unconditional `@import … layer(x)` loads is not here, but it declares the layer; an anonymous
+      // one (`layer`) holds none of the rules here, so it orders nothing
+      const imported = /^@import (?:url\([^)]*\)|"[^"]*"|'[^']*') layer\(([^)]*)\)$/.exec(statement);
+      if (imported) declareLayer(imported[1].trim());
       declaration();
     } else if (c === '{') {
       const prelude = buf.trim().replace(/\s+/g, ' ');
@@ -294,15 +295,16 @@ type Kind =
   | 'height'
   | 'value';
 
-export const CATEGORIES: readonly {
-  id: TailwindCategoryId;
-  title: string;
-  stem: string;
-  property: string;
-  kind: Kind;
-  /** the theme namespaces the utility reads, in Tailwind's order: the first with the class's suffix gives its value */
-  reads?: string[];
-}[] = [
+export const CATEGORIES: readonly ({ id: TailwindCategoryId; title: string; kind: Kind } & (
+  | {
+      stem: string;
+      property: string;
+      /** the theme namespaces the utility reads, in Tailwind's order: the first with the class's suffix gives its value */
+      reads: string[];
+    }
+  // filled in from the theme and the other categories, with no stem of its own
+  | { stem?: undefined }
+))[] = [
   {
     id: 'background-color',
     title: 'Background Color',
@@ -418,9 +420,9 @@ export const CATEGORIES: readonly {
     reads: ['shadow']
   },
   { id: 'opacity', title: 'Opacity', stem: 'opacity', property: 'opacity', kind: 'box', reads: ['opacity'] },
-  { id: 'breakpoints', title: 'Breakpoints', stem: 'breakpoint', property: '', kind: 'value' },
+  { id: 'breakpoints', title: 'Breakpoints', kind: 'value' },
   { id: 'z-index', title: 'Z-index', stem: 'z', property: 'z-index', kind: 'value', reads: ['z-index'] },
-  { id: 'spacing', title: 'Spacing', stem: 'p', property: 'padding', kind: 'width' }
+  { id: 'spacing', title: 'Spacing', kind: 'width' }
 ];
 
 const UNIT_PX: Record<string, number> = { '': 1, px: 1, rem: 16, em: 16 };
@@ -518,7 +520,7 @@ export function extractTokens(
   );
   const matches = (name: string, stem: string) => name === stem || name.startsWith(`${stem}-`);
 
-  const stems = CATEGORIES.filter((c) => c.property);
+  const stems = CATEGORIES.filter((c) => c.stem !== undefined);
   const names = system
     .getClassList()
     .map(([name]) => name)
@@ -588,7 +590,7 @@ export function extractTokens(
 
   const themeIndex = new Map(entries.map(([key], i) => [key, i]));
   const byCategory = new Map<TailwindCategoryId, TailwindToken[]>();
-  for (const { id, stem, property, reads = [], kind } of stems) {
+  for (const { id, stem, property, reads, kind } of stems) {
     const tokens: Ordered[] = [];
     for (const name of names) {
       if (!matches(name, stem)) continue;
