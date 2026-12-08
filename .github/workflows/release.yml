@@ -34,8 +34,8 @@ jobs:
           publish-script: pnpm run release
         env:
           NPM_CONFIG_PROVENANCE: true
-      # the Version Packages pull request is opened with GITHUB_TOKEN, which triggers no workflow,
-      # so the required checks would never run; workflow_dispatch is the exception
+      # the pull_request run of the Version Packages pull request, opened with GITHUB_TOKEN, waits for
+      # approval and never starts; workflow_dispatch runs the required checks on its commit
       - name: Run CI on the Version Packages pull request
         if: steps.changesets.outputs.pr-number != ''
         run: gh workflow run ci.yml --ref "changeset-release/${GITHUB_REF_NAME}"
