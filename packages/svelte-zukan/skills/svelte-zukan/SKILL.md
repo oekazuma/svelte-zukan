@@ -82,6 +82,7 @@ Put `<Name>.zukan.svelte` next to `<Name>.svelte` (the suffix can differ: check 
 
 - One `<Section>` per state worth seeing: variants, sizes, disabled, loading, empty, error, long text. Show realistic content, not "foo"
 - `<Section>` must be at the top level, with a non-empty, static, unique `title`. Anything else is a build error with the file and line
+- When the component, or another one the file imports, is itself named `Section`, import svelte-zukan's under another name: `import { Section as Example } from 'svelte-zukan'`, then `<Example title="Basic">`. Only that name makes a section, and the rules above apply to it; the project's `<Section>` stays an ordinary component
 - Plain Svelte 5 with runes; `lang="ts"` is fine. Preprocessors only inside `<style>`
 - State a section needs (`$state`, snippets, helper data) goes in the `<script>` or as top-level `{#snippet}` blocks; the code view shows each section with what it uses
 - A component that needs a parent or a context provider gets it inside the section: `<Section title="Basic"><ToastProvider><ToastButton /></ToastProvider></Section>`

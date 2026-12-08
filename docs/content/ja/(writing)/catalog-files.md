@@ -46,9 +46,29 @@ Svelte のコンパイラーが出すエラーや解決できない import な�
 
 `<Section>` が 1 つもないファイルはエラーになりません。詳細ページに、プレビューするものがないと表示します。中身のない `<Section>` は何も表示しません。
 
+### `Section` という名前のコンポーネント
+
+プロジェクトに `Section` という名前のコンポーネントがあるときは、`svelte-zukan` の `Section` を別名で import します。セクションになるのは `svelte-zukan` から import した名前だけで、上のルールもその名前に当てはまります。プロジェクトの `<Section>` は普通のコンポーネントとして扱い、コード表示にはその import も載せます。
+
+```svelte
+<!-- src/lib/Section/Section.zukan.svelte -->
+<script lang="ts">
+  import { Section as Example } from 'svelte-zukan';
+  import Section from './Section.svelte';
+</script>
+
+<Example title="Basic">
+  <Section>Content</Section>
+</Example>
+```
+
+名前空間ごと import しても使えます。`import * as Z from 'svelte-zukan'` と書き、`<Z.Section title="Basic">` で囲みます。
+
+まだセクションを書いていないファイルでも、別名は必要です。`svelte-zukan` から `Section` を名前でも名前空間でも import していないファイルでは、プロジェクトのものも含めてすべての `<Section>` をセクションとして読み、上のルールが当てはまります。
+
 ## コード表示
 
-詳細ページは各セクションの中身を構文ごとに色分けしたコードで示し、そのセクションが参照している `<script>` 内の定義も合わせて載せます。上の例では「Basic」のコードに `label` と `count` も出ます。セクションが使うトップレベルの `{#snippet}`、`<script module>` 内の宣言、TypeScript の型も載せます。`Section` は `import { Section as Example } from 'svelte-zukan'` のように別名で import しても、`import * as Z from 'svelte-zukan'` で名前空間ごと import して `<Z.Section>` と書いても使えます。どちらの方法でも、プロジェクト独自のコンポーネントに `Section` という名前を使えます。
+詳細ページは各セクションの中身を構文ごとに色分けしたコードで示し、そのセクションが参照している `<script>` 内の定義も合わせて載せます。「セクション」の `Button` の例では、「Basic」のコードに `label` と `count` も出ます。セクションが使うトップレベルの `{#snippet}`、`<script module>` 内の宣言、TypeScript の型も載せます。
 
 ## Markdown の説明
 
