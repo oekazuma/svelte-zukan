@@ -561,6 +561,22 @@ describe('App', () => {
     await expect.element(link).toHaveAttribute('aria-current', 'location');
   }
 
+  it('marks the last heading scrolled past after a jump that skips the top third', async () => {
+    const { props } = setup('#/ui/Card');
+    props.catalog[0].meta = withProps();
+    const screen = await render(App, { props });
+    document.body.style.minHeight = '5000px';
+    try {
+      await scrollToProps(screen);
+      // as dragging the scrollbar or a find in the page does: no frame has a heading in the top third
+      scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+      const toc = screen.getByRole('navigation', { name: 'On this page' });
+      await expect.element(toc.getByRole('link', { name: 'Two' })).toHaveAttribute('aria-current', 'location');
+    } finally {
+      document.body.style.minHeight = '';
+    }
+  });
+
   it('F with the props in view expands the first section', async () => {
     const { props } = setup('#/ui/Card');
     props.catalog[0].meta = withProps();
