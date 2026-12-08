@@ -85,6 +85,8 @@ export function buildTools(opts: {
 }): WebMcpTool[] {
   const open = opts.open ?? ((hash: string) => (location.hash = hash));
   const withTheme: Record<string, object> = opts.themes === false ? {} : { theme: THEME };
+  // a call may name a theme its schema does not list
+  const asked = (v: unknown) => (opts.themes === false ? undefined : theme(v));
   const find = async (id: string | undefined) => (await opts.fetchCatalog()).components.find((c) => c.id === id);
   const tools: WebMcpTool[] = [
     {
@@ -140,7 +142,7 @@ export function buildTools(opts: {
         open(
           formatHash('detail', id!, str(input.section), {
             width: num(input.width),
-            theme: theme(input.theme)
+            theme: asked(input.theme)
           })
         );
         return text(`Opened ${id}.`);
@@ -175,7 +177,7 @@ export function buildTools(opts: {
         frame.setAttribute('aria-hidden', 'true');
         frame.tabIndex = -1;
         frame.style.cssText = `position:fixed;left:-100000px;top:0;width:${num(input.width) ?? 1280}px;height:800px;border:0`;
-        const scheme = theme(input.theme) ?? opts.currentTheme?.();
+        const scheme = asked(input.theme) ?? opts.currentTheme?.();
         // a frame's prefers-color-scheme follows its element's color-scheme, not the theme in its URL
         if (scheme) frame.style.colorScheme = scheme;
         frame.src = opts.page + formatHash('preview', id!, section, { theme: scheme });
