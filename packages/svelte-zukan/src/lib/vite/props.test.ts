@@ -389,6 +389,33 @@ describe('extractProps', () => {
     ]);
   });
 
+  it("drops a type's trailing commas, which Prettier writes on broken lines", () => {
+    const found = extractProps(
+      ts(`  let { onpick, pair, map, mark }: {
+    onpick: (
+      item: string,
+      index: number, // the position
+    ) => void;
+    pair?: [
+      string,
+      number,
+    ];
+    map?: Record<
+      string,
+      number,
+    >;
+    mark?: 'a,)' | \`b,]\`;
+  } = $props();`),
+      'W.svelte'
+    );
+    expect(found?.props.map((p) => [p.name, p.type])).toEqual([
+      ['onpick', '(item: string, index: number) => void'],
+      ['pair', '[string, number]'],
+      ['map', 'Record<string, number>'],
+      ['mark', "'a,)' | `b,]`"]
+    ]);
+  });
+
   it('shows a mapped type as written', () => {
     const found = extractProps(ts("  let { a }: { a?: { [K in 'x' | 'y']?: string } } = $props();"), 'M.svelte');
     expect(found?.props[0].type).toBe("{ [K in 'x' | 'y']?: string }");

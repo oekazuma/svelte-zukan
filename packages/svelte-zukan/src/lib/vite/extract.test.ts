@@ -916,6 +916,11 @@ describe('extractSections', () => {
     expect(extractSections('<Section id="x" title="A"><A /></Section>', FILE)[0].title).toBe('A');
   });
 
+  it('does not take a directive named title for the title', () => {
+    expect(() => extractSections('<Section style:title="red"><A /></Section>', FILE)).toThrow(/needs a title/);
+    expect(extractSections('<Section style:title="red" title="A"><A /></Section>', FILE)[0].title).toBe('A');
+  });
+
   it.each(['title=""', 'title="  "', 'title'])('throws on empty title (%s)', (attr) => {
     expect(() => extractSections(`<Section ${attr}><A /></Section>`, FILE)).toThrow(/Button\.zukan\.svelte:1 .*empty/);
   });
