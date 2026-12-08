@@ -12,8 +12,8 @@ type Node = { type: string; start: number; end: number } & Record<string, unknow
 type Scope = {
   file: string;
   source: string;
-  /** `replaced` gives the text of some nodes inside `n` */
-  text: (n: Node, replaced?: [Node, string][]) => string;
+  /** `replaced` gives the text of some nodes inside `n`; `type`, that `n` is a type, where `<` and `>` are brackets */
+  text: (n: Node, replaced?: [Node, string][], type?: boolean) => string;
   declarations: Node[];
   /** imported names */
   imports: Map<string, { from: string; name: string }>;
@@ -141,7 +141,10 @@ function verbatimOf(value: unknown, lf: string, out: Node[] = []): Node[] {
   return out;
 }
 
-/** a block as written, its lines after the first without the indentation they share, but for those a string goes on to */
+/**
+ * a block or literal as written, its lines after the first without the indentation they share, but for those a string
+ * goes on to: every line of a string or template literal (a regex has one)
+ */
 function blockOf(lf: string, block: Node, verbatim: Node[]) {
   let at = block.start;
   const lines = lf
@@ -199,15 +202,18 @@ function scopeOf(file: string, lf: string, body: Node[], comments: Comment[], pk
       if (n.exported) reexports.set(keyName(n.exported as Node), { from, name: '*' });
       else stars.push(from);
   }
-  // a string keeps its spaces; a `//` comment would swallow what follows once the lines are joined
-  const collapse = (s: string) =>
-    s.replace(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/g, (m, quote) => (quote ? m : ' '));
+  // a string keeps its spaces; a `//` comment would swallow what follows once the lines are joined. A type loses the
+  // space inside brackets and before a separator, as Prettier prints it; an expression keeps it, as in `a < b`
+  const collapse = (s: string, type: boolean) =>
+    s.replace(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/g, (m, quote, at: number) =>
+      quote ? m : type && (/[(<[]/.test(s.charAt(at - 1)) || /[)>\],;]/.test(s.charAt(at + m.length))) ? '' : ' '
+    );
   return {
     file,
     source: lf,
     // a regex or template literal is kept as the parser found it: a `//`, `/*` or quote in it starts neither a comment
     // nor a string
-    text: (n, replaced = []) => {
+    text: (n, replaced = [], type = false) => {
       let out = '';
       let at = n.start;
       const verbatim = verbatimOf(n, lf);
@@ -215,15 +221,10 @@ function scopeOf(file: string, lf: string, body: Node[], comments: Comment[], pk
       for (const [r, s] of [...kept, ...replaced].sort((a, b) => a[0].start - b[0].start)) {
         // a type parameter inside a template literal type stays as written, and so does what is inside a block
         if (r.start < at) continue;
-        out +=
-          collapse(lf.slice(at, r.start)) +
-          (s ??
-            (r.type === 'BlockStatement' || r.type === 'ClassBody'
-              ? blockOf(lf, r, verbatim)
-              : lf.slice(r.start, r.end)));
+        out += collapse(lf.slice(at, r.start), type) + (s ?? blockOf(lf, r, verbatim));
         at = r.end;
       }
-      return (out + collapse(lf.slice(at, n.end))).trim();
+      return (out + collapse(lf.slice(at, n.end), type)).trim();
     },
     declarations: body.map((n) =>
       (n.type === 'ExportNamedDeclaration' || n.type === 'ExportDefaultDeclaration') && n.declaration
@@ -302,7 +303,8 @@ function filesOf(base: string): string[] {
  * declaration next to its `main`, or those of `@types/<name>` when the package has none of its own
  */
 function packageCandidates(from: string, spec: string): string[] {
-  const [, name, sub = ''] = spec.match(/^((?:@[^/]+\/)?[^/]+)(\/.+)?$/) ?? [];
+  // `pkg/` is the root of the package, as in TypeScript
+  const [, name, sub = ''] = spec.match(/^((?:@[^/]+\/)?[^/]+)(\/.+)?\/?$/) ?? [];
   if (!name) return [];
   const dir = findPackage(name, dirname(from));
   const own = dir ? entryOf(dir, sub) : [];
@@ -342,7 +344,7 @@ function targetsOf(entry: unknown): string[] {
 function entryOf(dir: string, sub: string): string[] {
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
+    manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) ?? {};
   } catch {
     return [];
   }
@@ -483,21 +485,16 @@ function print(scope: Scope, n: Node, bindings: Bindings): string {
           ((key === 'checkType' && loose === 0) || (key === 'extendsType' && bound.node.type === 'TSConditionalType')));
       return void replaced.push([node, wrap ? `(${text})` : text]);
     }
-    // the leading `|` of a union as Prettier breaks it (`(\n  | 'sm'\n  | 'md'\n)`), and the `&` of an intersection,
-    // with the line breaks inside the brackets around it
+    // the leading `|` of a union as Prettier breaks it (`(\n  | 'sm'\n  | 'md'\n)`), and the `&` of an intersection
     const first = (node.types as Node[] | undefined)?.[0];
-    if ((node.type === 'TSUnionType' || node.type === 'TSIntersectionType') && first && first.start > node.start) {
-      const open = scope.source.slice(n.start, node.start).match(/[(<[](\s*)$/)?.[1].length ?? 0;
-      const close = scope.source.slice(node.end, n.end).match(/^(\s*)[)>\]]/)?.[1].length;
-      replaced.push([{ type: '', start: node.start - open, end: first.start }, '']);
-      if (close) replaced.push([{ type: '', start: node.end, end: node.end + close }, '']);
-    }
+    if ((node.type === 'TSUnionType' || node.type === 'TSIntersectionType') && first && first.start > node.start)
+      replaced.push([{ type: '', start: node.start, end: first.start }, '']);
     const own = ownParams(node);
     if (own.length) bindings = new Map([...bindings].filter(([k]) => !own.includes(k)));
     for (const [k, v] of Object.entries(node)) if (!k.endsWith('Comments')) visit(v, node, k, bindings);
   };
   visit(n, n, '', bindings);
-  return scope.text(n, replaced);
+  return scope.text(n, replaced, true);
 }
 
 /** whether a conditional type is `T extends … ? Omit<T, …> : T` */

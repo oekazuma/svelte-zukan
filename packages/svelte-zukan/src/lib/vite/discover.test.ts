@@ -166,6 +166,18 @@ describe('discoverGroups', () => {
     expect(() => discoverGroups(join(tmp, 'app'))).toThrow(p('app/package.json'));
   });
 
+  it('reads a package.json that is null as one without fields', () => {
+    write('app/package.json', 'null');
+    write('app/src/a.zukan.svelte');
+    expect(discoverGroups(join(tmp, 'app'))).toEqual([{ name: 'app', dirs: [p('app/src')] }]);
+    pkg('app', { name: 'app', dependencies: { ui: 'workspace:*' } });
+    write('ui/package.json', 'null');
+    write('ui/src/b.zukan.svelte');
+    mkdirSync(join(tmp, 'app/node_modules'), { recursive: true });
+    symlinkSync(join(tmp, 'ui'), join(tmp, 'app/node_modules/ui'), 'dir');
+    expect(names(discoverGroups(join(tmp, 'app')))).toEqual(['app', 'ui']);
+  });
+
   it('groups option', () => {
     pkg('app', { name: 'app', dependencies: { x: 'workspace:*' } });
     write('app/src/a.zukan.svelte');
