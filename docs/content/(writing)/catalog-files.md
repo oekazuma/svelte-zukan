@@ -64,9 +64,11 @@ When a component of your own is named `Section`, import the one from `svelte-zuk
 
 A namespace import works too: `import * as Z from 'svelte-zukan'`, then `<Z.Section title="Basic">`.
 
+The other name is needed even before the file has a section: when a file imports no `Section` from `svelte-zukan`, by name or through a namespace, every `<Section>` in it is read as a section, yours included, and has to follow the rules above.
+
 ## Code view
 
-The detail page shows the contents of each section as code, with syntax colors, together with the definitions in `<script>` that the section references. In the example above, the code for "Basic" also shows `label` and `count`. Top-level `{#snippet}` blocks, `<script module>` declarations and TypeScript types that the section uses are shown too.
+The detail page shows the contents of each section as code, with syntax colors, together with the definitions in `<script>` that the section references. In the `Button` example under Sections, the code for "Basic" also shows `label` and `count`. Top-level `{#snippet}` blocks, `<script module>` declarations and TypeScript types that the section uses are shown too.
 
 ## Markdown description
 

@@ -64,9 +64,11 @@ Svelte のコンパイラーが出すエラーや解決できない import な�
 
 名前空間ごと import しても使えます。`import * as Z from 'svelte-zukan'` と書き、`<Z.Section title="Basic">` で囲みます。
 
+まだセクションを書いていないファイルでも、別名は必要です。`svelte-zukan` から `Section` を名前でも名前空間でも import していないファイルでは、プロジェクトのものも含めてすべての `<Section>` をセクションとして読み、上のルールが当てはまります。
+
 ## コード表示
 
-詳細ページは各セクションの中身を構文ごとに色分けしたコードで示し、そのセクションが参照している `<script>` 内の定義も合わせて載せます。上の例では「Basic」のコードに `label` と `count` も出ます。セクションが使うトップレベルの `{#snippet}`、`<script module>` 内の宣言、TypeScript の型も載せます。
+詳細ページは各セクションの中身を構文ごとに色分けしたコードで示し、そのセクションが参照している `<script>` 内の定義も合わせて載せます。「セクション」の `Button` の例では、「Basic」のコードに `label` と `count` も出ます。セクションが使うトップレベルの `{#snippet}`、`<script module>` 内の宣言、TypeScript の型も載せます。
 
 ## Markdown の説明
 
