@@ -416,6 +416,23 @@ describe('extractProps', () => {
     ]);
   });
 
+  it('keeps a comma that a comment with a closing bracket in it follows', () => {
+    const found = extractProps(
+      ts(`  let { pair, trio }: {
+    pair?: [
+      string, // (see f)
+      number
+    ];
+    trio?: [string, /* a */ number /* b */];
+  } = $props();`),
+      'W.svelte'
+    );
+    expect(found?.props.map((p) => [p.name, p.type])).toEqual([
+      ['pair', '[string, number]'],
+      ['trio', '[string, number]']
+    ]);
+  });
+
   it('shows a mapped type as written', () => {
     const found = extractProps(ts("  let { a }: { a?: { [K in 'x' | 'y']?: string } } = $props();"), 'M.svelte');
     expect(found?.props[0].type).toBe("{ [K in 'x' | 'y']?: string }");
