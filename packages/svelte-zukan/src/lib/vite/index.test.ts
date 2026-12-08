@@ -132,7 +132,7 @@ const bootBuild = async (root: string, options: Parameters<typeof zukan>[0] = {}
 const fakeServer = (root: string, base = '/', headers?: Record<string, string | string[]>) => ({
   config: { root, base, logger: { info: vi.fn() }, server: { headers }, preview: { headers } },
   middlewares: { use: vi.fn() },
-  watcher: { add: vi.fn() },
+  watcher: { add: vi.fn(), options: {} as { useFsEvents?: boolean } },
   transformIndexHtml: vi.fn(async (_url: string, html: string) => html),
   printUrls: vi.fn(),
   resolvedUrls: null as null | { local: string[]; network: string[] }
@@ -1124,6 +1124,25 @@ describe('hotUpdate of the catalog list', () => {
     p.configureServer(server);
     p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
     expect(server.watcher.add).toHaveBeenLastCalledWith([`${outside}/Base.svelte`]);
+  });
+
+  it('watches every missing props type file outside the root with FSEvents, which reports each name it was given', async () => {
+    const { root, outside } = await makeApp();
+    await writeFile(
+      `${root}/src/A.svelte`,
+      `<script lang="ts">import type { Props } from '../../outside/types'; let { a }: Props = $props();</script>`
+    );
+    const { p } = boot(root);
+    const server = fakeServer(root);
+    server.watcher.options.useFsEvents = true;
+    p.configureServer(server);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    expect(server.watcher.add).toHaveBeenLastCalledWith([
+      `${outside}/types.ts`,
+      `${outside}/types.d.ts`,
+      `${outside}/types/index.ts`,
+      `${outside}/types/index.d.ts`
+    ]);
   });
 
   it('watches a missing props type file of a linked groups dir by its real path, and reloads once it is there', async () => {
