@@ -234,6 +234,29 @@ describe('PreviewFrame resizing', () => {
     await expect.poll(() => iframe.style.height).toBe('300px');
   });
 
+  it('grows again when the content matches the frame a second time', async () => {
+    const screen = await render(PreviewFrame, { props });
+    const iframe = screen.container.querySelector('iframe')!;
+    await expect.poll(() => iframe.contentDocument?.readyState).toBe('complete');
+    const doc = iframe.contentDocument!;
+    const target = doc.createElement('div');
+    target.setAttribute('data-zukan-preview', '');
+    // a height no other test leaves for this preview: one that the content matches would be taken for a page that
+    // follows the frame
+    target.style.height = '200px';
+    doc.body.append(target);
+    // the body's margins below the content
+    await expect.poll(() => iframe.style.height).toBe('216px');
+    for (const [content, frame] of [
+      [216, '232px'],
+      [200, '216px'],
+      [216, '232px']
+    ]) {
+      target.style.height = `${content}px`;
+      await expect.poll(() => iframe.style.height).toBe(frame);
+    }
+  });
+
   it('starts again at the height last measured for the same preview', async () => {
     const shown = props;
     const first = await render(PreviewFrame, { props: shown });

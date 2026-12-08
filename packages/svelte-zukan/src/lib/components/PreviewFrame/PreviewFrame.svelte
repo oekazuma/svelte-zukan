@@ -269,7 +269,9 @@
       // frame is stretched to the expanded stage: measuring it would grow the frame by the body's margins each time
       if (tied && ready && (expanded || Math.abs(tiedTo - viewport) < 1)) return;
       const follows = tied && tiedTo !== -1 && Math.abs(tiedTo - viewport) >= 1;
-      if (tied) tiedTo = viewport;
+      // forgotten once the content stops matching, or content that matches the frame again would be taken for one
+      // that fills it
+      tiedTo = tied ? viewport : -1;
       const next = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, follows ? own : Math.ceil(needs)));
       // resizing the frame inside the callback would resize what is observed in the same frame (a "ResizeObserver loop")
       requestAnimationFrame(() => {
