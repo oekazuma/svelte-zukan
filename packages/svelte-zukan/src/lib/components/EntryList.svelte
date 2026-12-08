@@ -20,7 +20,6 @@
     const root: Folder = { name: '', count: 0, items: [] };
     for (const entry of items) {
       let folder = root;
-      folder.count++;
       for (const name of entry.dir ? entry.dir.split('/') : []) {
         let next = folder.items.find((i): i is Folder => isFolder(i) && i.name === name);
         if (!next) folder.items.push((next = { name, count: 0, items: [] }));
