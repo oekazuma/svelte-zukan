@@ -310,6 +310,34 @@ it(
 );
 
 it(
+  'a props type file outside the root that is not there yet updates the props once it is created',
+  { timeout: 25_000 },
+  async () => {
+    await server.close();
+    await mkdir(join(tmp, 'shared'));
+    writeFileSync(
+      join(tmp, 'app/src/A.svelte'),
+      '<script lang="ts">\n  import type { Props } from \'../../shared/types\';\n  let { a }: Props = $props();\n</script>\n<p>{a}</p>'
+    );
+    // the watcher of Linux and Windows; on macOS Vite's watcher uses FSEvents
+    await start({}, { server: { watch: { useFsEvents: false } } });
+    expect(await meta('app/A')).not.toContain('"type":"number"');
+    await expect
+      .poll(() =>
+        Object.entries(server.watcher.getWatched()).some(
+          ([dir, names]) => normalizePath(dir) === normalizePath(tmp) && names.includes('shared')
+        )
+      )
+      .toBe(true);
+    await settle();
+    send.mockClear();
+    writeFileSync(join(tmp, 'shared/types.ts'), 'export type Props = { a: number };');
+    await waitForReload();
+    expect(await meta('app/A')).toContain('"type":"number"');
+  }
+);
+
+it(
   'changing the props of the component updates the metadata; other edits leave it alone',
   { timeout: 25_000 },
   async () => {

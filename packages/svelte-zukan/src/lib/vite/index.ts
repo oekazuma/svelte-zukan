@@ -267,8 +267,22 @@ export function zukan(options: ZukanOptions = {}): Plugin {
       propsDeps.get(key)!.add(component);
     }
     // not `addWatchFile`: like Tailwind's dependencies, the file would become an import of the meta module, and an
-    // edit of it would end in `full-reload`; the root is watched already
-    const outside = deps.filter((file) => !isInside(file, root));
+    // edit of it would end in `full-reload`; the root is watched already. With macOS's FSEvents, Vite's watcher reports
+    // the creation of each missing file it was given. Without it, only for the first missing name it was given in a
+    // directory, for as long as it runs, and it gives one in a missing directory to the directory above it: so only the
+    // candidate read first, or a component, which is created as `Base.svelte` rather than as the `Base.svelte.ts` read
+    // before it
+    const fsEvents = watcher?.options.useFsEvents;
+    const dirs = new Set<string>();
+    const svelteFirst = deps.toSorted((a, b) => Number(b.endsWith('.svelte')) - Number(a.endsWith('.svelte')));
+    const outside = svelteFirst.filter((file) => {
+      if (isInside(file, root)) return false;
+      if (fsEvents || existsSync(file)) return true;
+      const dir = dirname(file);
+      if (dirs.has(dir) || !existsSync(dir)) return false;
+      dirs.add(dir);
+      return true;
+    });
     if (outside.length) watcher?.add(outside);
     return found;
   };
@@ -674,11 +688,9 @@ export function zukan(options: ZukanOptions = {}): Plugin {
           if (!serving) throw e;
           error = messageOf(e);
         }
-        const component = componentFileOf(item.file);
-        let found = null;
         // not `addWatchFile`: the component would become an import of the meta module, and deleting it would end in
         // `full-reload`; `hotUpdate` compares its props itself, and the scanned directories are watched
-        if (existsExactly(component)) found = readProps(normalizePath(component));
+        const found = readProps(normalizePath(componentFileOf(item.file)));
         const meta = {
           sections,
           doc,
@@ -724,7 +736,7 @@ export function zukan(options: ZukanOptions = {}): Plugin {
         // relative, so that absolute paths do not end up in the static build
         const searched = groups.map((g) => ({
           group: g.name,
-          dirs: g.dirs.map((dir) => normalizePath(relative(root, dir)) || '.')
+          dirs: g.dirs.map((dir) => normalizePath(relative(root, dir)))
         }));
         // a logo in publicDir is not imported: by its file path it would be served under /public/, which Vite warns about
         // on every request, and by its public URL SvelteKit's asset middleware answers the import with the raw file
