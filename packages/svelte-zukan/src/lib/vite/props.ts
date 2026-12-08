@@ -204,10 +204,15 @@ function scopeOf(file: string, lf: string, body: Node[], comments: Comment[], pk
   }
   // a string keeps its spaces; a `//` comment would swallow what follows once the lines are joined. A type loses the
   // space inside brackets and before a separator, as Prettier prints it; an expression keeps it, as in `a < b`
-  const collapse = (s: string, type: boolean) =>
-    s.replace(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/g, (m, quote, at: number) =>
-      quote ? m : type && (/[(<[]/.test(s.charAt(at - 1)) || /[)>\],;]/.test(s.charAt(at + m.length))) ? '' : ' '
+  const collapse = (s: string, type: boolean) => {
+    const out = s.replace(
+      /(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/g,
+      (m, quote, at: number) =>
+        quote ? m : type && (/[(<[]/.test(s.charAt(at - 1)) || /[)>\],;]/.test(s.charAt(at + m.length))) ? '' : ' '
     );
+    // the trailing comma Prettier adds to a broken line now touches the bracket, with no comment left to look past
+    return type ? out.replace(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1|,(?=[)>\]])/g, (m, quote) => (quote ? m : '')) : out;
+  };
   return {
     file,
     source: lf,

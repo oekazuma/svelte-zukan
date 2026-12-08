@@ -349,7 +349,8 @@ function sectionsFrom(ast: Ast, source: string, filename: string): ZukanSection[
   const titles = new Set<string>();
   return top.map((section) => {
     const name = section.name as string;
-    const attr = (section.attributes as Node[]).find((a) => a.name === 'title');
+    // `style:title` and `bind:title` are directives with the name `title` too
+    const attr = (section.attributes as Node[]).find((a) => a.type === 'Attribute' && a.name === 'title');
     const value = attr?.value as Node[] | true | undefined;
     if (!attr) fail(section.start, `<${name}> needs a title`);
     // `title` alone has the value `true`; `title=""` is one empty Text node, which the check of the text below catches
