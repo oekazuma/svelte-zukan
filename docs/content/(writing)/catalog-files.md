@@ -46,9 +46,27 @@ Other errors in a catalog file, such as one the Svelte compiler reports or an im
 
 A file with no `<Section>` is not an error: its detail page says that there is nothing to preview. A `<Section>` without content renders nothing.
 
+### A component named `Section`
+
+When a component of your own is named `Section`, import the one from `svelte-zukan` under another name. Only the name imported from `svelte-zukan` makes a section, and the rules above apply to it under that name. Your own `<Section>` is an ordinary component, and the code view shows it with its import.
+
+```svelte
+<!-- src/lib/Section/Section.zukan.svelte -->
+<script lang="ts">
+  import { Section as Example } from 'svelte-zukan';
+  import Section from './Section.svelte';
+</script>
+
+<Example title="Basic">
+  <Section>Content</Section>
+</Example>
+```
+
+A namespace import works too: `import * as Z from 'svelte-zukan'`, then `<Z.Section title="Basic">`.
+
 ## Code view
 
-The detail page shows the contents of each section as code, with syntax colors, together with the definitions in `<script>` that the section references. In the example above, the code for "Basic" also shows `label` and `count`. Top-level `{#snippet}` blocks, `<script module>` declarations and TypeScript types that the section uses are shown too. `Section` can be imported under another name, for example `import { Section as Example } from 'svelte-zukan'`, or through a namespace import as `<Z.Section>` with `import * as Z from 'svelte-zukan'`; either way, the name `Section` stays free for a component of your own.
+The detail page shows the contents of each section as code, with syntax colors, together with the definitions in `<script>` that the section references. In the example above, the code for "Basic" also shows `label` and `count`. Top-level `{#snippet}` blocks, `<script module>` declarations and TypeScript types that the section uses are shown too.
 
 ## Markdown description
 
