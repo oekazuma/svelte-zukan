@@ -12,6 +12,9 @@ allowBuilds:
 overrides:
   # Security fixes for transitive dependencies (through blume only) whose parents pin a vulnerable
   # version. Drop each once its parent allows the fixed one.
+  # No 7.x tar has the fixes, and 8.x drops the stream API node-pre-gyp calls: only its install and
+  # package commands load tar, and nothing here runs them (@vercel/nft uses only its `find`)
+  '@mapbox/node-pre-gyp>tar': ^8.0.2
   '@tailwindcss/typography>postcss-selector-parser': ^7.2.0
   '@vercel/routing-utils>path-to-regexp': ^6.3.0
 
