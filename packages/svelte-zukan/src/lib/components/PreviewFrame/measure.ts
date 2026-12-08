@@ -57,11 +57,15 @@ export function startMeasure(doc: Document): () => void {
     const classes = [...target.classList].filter((c) => !/^svelte-[a-z0-9]+$/.test(c));
     const name = target.tagName.toLowerCase() + classes.map((c) => `.${c}`).join('');
     label.textContent = `${name}  ${Math.round(r.width * 100) / 100} × ${Math.round(r.height * 100) / 100}`;
-    // below the element when there is no room above it
-    const above = r.top - m[0] - 24;
-    label.style.left = `${Math.max(0, r.left - m[3])}px`;
-    label.style.top = `${above >= 0 ? above : r.bottom + m[2] + 4}px`;
     if (!layer.isConnected) doc.documentElement.append(layer);
+    // below the element when there is no room above it, and over it when there is none below either: a fitted preview
+    // ends right below its content
+    const above = r.top - m[0] - 24;
+    const view = doc.documentElement;
+    const size = label.getBoundingClientRect();
+    const top = Math.min(above >= 0 ? above : r.bottom + m[2] + 4, view.clientHeight - size.height);
+    label.style.left = `${Math.max(0, Math.min(r.left - m[3], view.clientWidth - size.width))}px`;
+    label.style.top = `${Math.max(0, top)}px`;
   }
 
   function hide() {

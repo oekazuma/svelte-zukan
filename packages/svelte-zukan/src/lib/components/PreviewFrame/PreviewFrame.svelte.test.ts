@@ -1159,6 +1159,31 @@ describe('PreviewFrame resizing', () => {
     await expect.poll(() => doc.documentElement.textContent).not.toContain('100 × 50');
   });
 
+  it('shows the size label of an element at the top of a fitted preview inside the frame', async () => {
+    const screen = await render(PreviewFrame, { props });
+    const iframe = screen.container.querySelector('iframe')!;
+    await expect.poll(() => iframe.contentDocument?.readyState).toBe('complete');
+    const doc = iframe.contentDocument!;
+    const root = doc.createElement('div');
+    root.setAttribute('data-zukan-preview', '');
+    root.innerHTML = '<div class="card" style="height:100px"></div>';
+    doc.body.append(root);
+    // the frame ends right below the card: the body's margins and nothing more
+    await expect.poll(() => iframe.style.height).toBe('116px');
+    await screen.getByRole('button', { name: 'Measure elements on hover' }).click();
+    const card = doc.querySelector('.card')!;
+    await expect
+      .poll(
+        () => (card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })), doc.documentElement.textContent)
+      )
+      .toContain('div.card');
+    const label = [...doc.documentElement.querySelectorAll('[aria-hidden="true"] > div')]
+      .at(-1)!
+      .getBoundingClientRect();
+    expect(label.top).toBeGreaterThanOrEqual(0);
+    expect(label.bottom).toBeLessThanOrEqual(doc.documentElement.clientHeight);
+  });
+
   it('labels come from props', async () => {
     const screen = await render(PreviewFrame, {
       props: {
