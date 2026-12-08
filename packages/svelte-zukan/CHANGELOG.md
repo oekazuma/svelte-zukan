@@ -1,5 +1,20 @@
 # svelte-zukan
 
+## 0.17.2
+
+### Patch Changes
+
+- 5aaabe6: fix: do not lose a change that comes while a module of the catalog is being transformed. The catalog reloaded with the old list, metadata or Tailwind CSS data.
+- 7bb14e7: fix: read `import { 'Section' as Example } from 'svelte-zukan'`, which gave a catalog file with no sections. The code view of a section now shows the import of `Section` when the section reads it as a value, and the imports and types that the `generics` of its `<script>` tag name, and is no longer garbled in a file that starts with two byte order marks.
+- 5f3d600: fix: do not take a computed key under `keyof` for a key of the variable's name. The props table listed a prop the component does not have; `Pick` and `Omit` are now named as written.
+- 22948a3: fix: read the Tailwind CSS after a selector with an escaped quote, such as that of `before:content-['x']`. A token whose value refers to a variable declared there kept `var(…)` as its value.
+- 5f3d600: fix: read the props types of a package whose `exports` or `imports` have an array of fallbacks.
+- 58b9452: fix: support SvelteKit 3.4.1 in the static catalog. A preview of a component that imports SvelteKit's client runtime, for example through `$app/navigation` or `$app/forms`, failed to load with `__SVELTEKIT_HAS_REROUTE__ is not defined`.
+- 162a0a6: fix: refresh the props table when a props type file outside the Vite root that was not there yet is created, such as `../shared/types.ts`. On Linux and Windows the dev server often missed it.
+- 8e4e4c0: fix: read the props types of a package imported as `pkg/`, which TypeScript reads as the package root, and do not throw on a package whose `package.json` is `null`. A props type no longer keeps the white space inside its brackets or before a separator, as in `Array< 'a' | 'b' >` or `( value: string ) => void`.
+- 6765f0a: fix: read a file that has a component named `Style` or `Script`, or a self-closing `<script />`, next to a preprocessed `<style>`. Such a catalog file could not be parsed, and such a component had no props table.
+- 690800a: fix: in the Tailwind CSS tokens, show a value that uses a variable with an empty value without extra spaces (or as `none` when nothing is left), order a line height written as a `calc()` of numbers, such as `calc(3 / 2)`, as a multiple of the font size like a plain number, and let no `:root` rule nested in another rule override a root variable.
+
 ## 0.17.1
 
 ### Patch Changes
