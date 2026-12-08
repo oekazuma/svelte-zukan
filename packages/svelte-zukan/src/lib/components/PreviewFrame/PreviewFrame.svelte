@@ -440,7 +440,8 @@
     clearTimeout(tipTimer);
     tipLabel.disconnect();
     tipFor = null;
-    if (tip?.matches(':popover-open')) tip.hidePopover();
+    // without popover support, `matches` throws on the unknown pseudo-class, and there is no tip to hide
+    if (tip && 'showPopover' in tip && tip.matches(':popover-open')) tip.hidePopover();
   }
 
   /** on the control or on the tip: the pointer may move from one to the other, so the tip's text can be read */

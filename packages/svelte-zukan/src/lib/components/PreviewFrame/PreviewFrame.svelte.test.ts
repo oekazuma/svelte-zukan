@@ -1356,6 +1356,28 @@ describe('PreviewFrame tools', () => {
     await expect.element(screen.getByRole('button', { name: 'Expand' })).toHaveFocus();
   });
 
+  // as in Firefox before 125, where `matches` throws on the unknown `:popover-open`
+  it('leaves the expanded view with Escape in a browser without popovers', async () => {
+    const showPopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')!;
+    const matches = Element.prototype.matches;
+    delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
+    Element.prototype.matches = function (this: Element, selector: string) {
+      if (selector.includes(':popover-open'))
+        throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
+      return matches.call(this, selector);
+    } as Element['matches'];
+    try {
+      const screen = await render(PreviewFrame, { props });
+      const preview = screen.container.querySelector('.preview')!;
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await userEvent.keyboard('{Escape}');
+      await expect.poll(() => preview.classList.contains('expanded')).toBe(false);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', showPopover);
+      Element.prototype.matches = matches;
+    }
+  });
+
   it('Escape in the width field cancels the edit and stays in the expanded view', async () => {
     const screen = await render(PreviewFrame, { props });
     const preview = screen.container.querySelector('.preview')!;
