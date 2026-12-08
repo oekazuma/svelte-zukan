@@ -47,7 +47,7 @@ describe('highlight', () => {
   });
 
   it('keeps a < inside a string out of the tags, and keywords only as whole words', () => {
-    expect(kinds('const label = "<b>";\nconst index = imports;')).toEqual([
+    expect(kinds('const label = "<b>";\nconst index = imports + myconst + is_new;')).toEqual([
       'keyword:const',
       'string:"<b>"',
       'keyword:const'
