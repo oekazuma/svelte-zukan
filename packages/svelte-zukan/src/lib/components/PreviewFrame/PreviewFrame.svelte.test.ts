@@ -804,6 +804,92 @@ describe('PreviewFrame resizing', () => {
     expect(frame.contentDocument!.querySelector('#zukan-vision')).toBeNull();
   });
 
+  it('outlines and labels each reported element in the color of its impact', async () => {
+    const rule = (id: string, impact: string | null) =>
+      `{ id: '${id}', impact: ${impact && `'${impact}'`}, help: '${id}', helpUrl: 'https://example.com/${id}', nodes: [{ target: ['#${id}'] }] }`;
+    const source = `window.axe = { run: async () => {
+      document.body.innerHTML = '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p><p id="e">e</p>';
+      return { violations: [${rule('a', 'critical')}, ${rule('b', 'serious')}, ${rule('c', 'moderate')},
+        ${rule('d', 'minor')}, ${rule('e', null)}] };
+    } };`;
+    const screen = await render(PreviewFrame, { props: { ...props, axe: () => scriptUrl(source) } });
+    const frame = screen.container.querySelector('iframe')!;
+    await expect.poll(() => frame.contentDocument?.readyState).toBe('complete');
+    await screen.getByRole('button', { name: 'Check accessibility' }).click();
+    const doc = frame.contentDocument!;
+    const outline = (id: string) => {
+      const s = doc.defaultView!.getComputedStyle(doc.getElementById(id)!);
+      return `${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`;
+    };
+    await expect.poll(() => outline('a')).toBe('2px solid rgb(217, 58, 74)');
+    expect(['b', 'c', 'd', 'e'].map(outline)).toEqual([
+      '2px solid rgb(217, 58, 74)',
+      '2px solid rgb(217, 119, 6)',
+      '2px solid rgb(47, 129, 247)',
+      '2px solid rgb(47, 129, 247)'
+    ]);
+    expect([...screen.container.querySelectorAll('.impact')].map((e) => e.textContent)).toEqual([
+      'critical',
+      'serious',
+      'moderate',
+      'minor'
+    ]);
+  });
+
+  describe('the vision simulation', () => {
+    async function open() {
+      const screen = await render(PreviewFrame, {
+        props: { ...props, axe: () => scriptUrl('window.axe = { run: async () => ({ violations: [] }) };') }
+      });
+      const frame = screen.container.querySelector('iframe')!;
+      await expect.poll(() => frame.contentDocument?.readyState).toBe('complete');
+      await screen.getByRole('button', { name: 'Check accessibility' }).click();
+      await expect.element(screen.getByText('No accessibility issues found')).toBeInTheDocument();
+      return { frame, vision: screen.getByRole('radiogroup', { name: 'Simulate vision' }) };
+    }
+
+    it('filters each color vision through its own SVG matrix, and nothing for Normal', async () => {
+      const { frame, vision } = await open();
+      const doc = frame.contentDocument!;
+      expect(doc.head.textContent).not.toContain('filter');
+      const matrices = [];
+      for (const name of ['Protanopia', 'Deuteranopia', 'Tritanopia', 'Achromatopsia']) {
+        await vision.getByRole('radio', { name }).click();
+        await expect.element(vision.getByRole('radio', { name })).toBeChecked();
+        expect(doc.head.textContent).toContain('url(#zukan-vision)');
+        const filter = doc.getElementById('zukan-vision')!;
+        expect(filter.namespaceURI).toBe('http://www.w3.org/2000/svg');
+        matrices.push(filter.querySelector('feColorMatrix')!.getAttribute('values'));
+      }
+      expect(new Set(matrices).size).toBe(4);
+      expect(matrices.every((m) => m!.split(' ').length === 20)).toBe(true);
+    });
+
+    it('moves the choice and the focus with the arrow keys, Home and End, around the ends', async () => {
+      const { vision } = await open();
+      (vision.getByRole('radio', { name: 'Normal' }).element() as HTMLElement).focus();
+      for (const [key, name] of [
+        ['{ArrowRight}', 'Blurred'],
+        ['{ArrowDown}', 'Protanopia'],
+        ['{ArrowUp}', 'Blurred'],
+        ['{End}', 'Achromatopsia'],
+        ['{ArrowRight}', 'Normal'],
+        ['{ArrowLeft}', 'Achromatopsia'],
+        ['{Home}', 'Normal']
+      ]) {
+        await userEvent.keyboard(key);
+        await expect.element(vision.getByRole('radio', { name })).toBeChecked();
+        expect(document.activeElement?.textContent?.trim()).toBe(name);
+      }
+      // the group takes the arrow keys from the page, and leaves it the others
+      const press = (key: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      expect(press('Tab')).toBe(true);
+      await expect.element(vision.getByRole('radio', { name: 'Normal' })).toBeChecked();
+      expect(press('ArrowRight')).toBe(false);
+    });
+  });
+
   it('lists what axe-core could not decide as needing a manual check, outlined dashed', async () => {
     const source = `window.axe = { run: async () => ({ violations: [], incomplete: [{ id: 'color-contrast', impact: 'serious',
       help: 'Elements must meet minimum color contrast ratio thresholds', helpUrl: 'https://example.com/c',
