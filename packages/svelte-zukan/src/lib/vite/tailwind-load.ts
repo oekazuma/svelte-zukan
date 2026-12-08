@@ -215,7 +215,7 @@ function relativize(message: string, root: string): string {
     const lib = /^[A-Za-z]:/.test(absolute) ? path.win32 : path.posix;
     const rel = lib.relative(root, absolute);
     // another drive, or a Windows path seen from POSIX: keep the file name only
-    return lib.isAbsolute(rel) ? lib.basename(absolute) : normalizePath(rel) || '.';
+    return lib.isAbsolute(rel) ? lib.basename(absolute) : normalizePath(rel);
   };
   const withTrailing = (match: string) => {
     const trailing = /[.,;)\]]*$/.exec(match)![0];

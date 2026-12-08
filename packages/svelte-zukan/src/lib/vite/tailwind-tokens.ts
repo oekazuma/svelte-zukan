@@ -8,7 +8,7 @@ export type DesignSystemLike = {
   candidatesToCss(classes: string[]): (string | null)[];
 };
 
-/** `atRules` are the preludes of the at-rules around the rule, outermost first */
+/** `atRules` are the preludes around the rule, outermost first: of the at-rules, and of the rules a nested rule is in */
 export type CssRule = { selector: string; atRules: string[]; declarations: [property: string, value: string][] };
 
 // Tailwind serializes multi-line values (font stacks, shadows) with line breaks and indentation.
@@ -74,7 +74,7 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
     }
     return { name: path!, places };
   };
-  const layerName = (prelude: string) => prelude.slice(6).trim();
+  const layerName = (prelude: string) => prelude.slice(6);
 
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
@@ -97,9 +97,10 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
     } else if (c === ';') {
       const statement = buf.trim().replace(/\s+/g, ' ');
       if (/^@layer\s/.test(statement)) for (const name of layerName(statement).split(',')) declareLayer(name.trim());
-      // the stylesheet an unconditional `@import … layer(x)` loads is not here, but it declares the layer
-      const imported = /^@import (?:url\([^)]*\)|"[^"]*"|'[^']*') layer(?:\(([^)]*)\))?$/.exec(statement);
-      if (imported) declareLayer(imported[1]?.trim() ?? '');
+      // the stylesheet an unconditional `@import … layer(x)` loads is not here, but it declares the layer; an anonymous
+      // one (`layer`) holds none of the rules here, so it orders nothing
+      const imported = /^@import (?:url\([^)]*\)|"[^"]*"|'[^']*') layer\(([^)]*)\)$/.exec(statement);
+      if (imported) declareLayer(imported[1].trim());
       declaration();
     } else if (c === '{') {
       const prelude = buf.trim().replace(/\s+/g, ' ');
@@ -109,11 +110,7 @@ export function scanCss(css: string, ranks?: Map<CssRule, number[]>): CssRule[] 
         const around = prelude === COLOR_MIX_SUPPORTS ? (stack.at(-1)?.rule ?? null) : null;
         stack.push({ prelude, rule: around, layer });
       } else {
-        const rule: CssRule = {
-          selector: prelude,
-          atRules: stack.filter((f) => !f.rule).map((f) => f.prelude),
-          declarations: []
-        };
+        const rule: CssRule = { selector: prelude, atRules: stack.map((f) => f.prelude), declarations: [] };
         rules.push(rule);
         ranks?.set(rule, [...stack.flatMap((f) => f.layer?.places ?? []), Infinity]);
         stack.push({ prelude, rule });
@@ -257,14 +254,13 @@ function varName(inner: string): string {
 export function resolveValue(value: string, known: Record<string, string>, seen: string[] = []): string {
   let out = '';
   let from = 0;
-  let fell = false;
   for (;;) {
     const at = value.indexOf('var(', from);
     const close = at < 0 ? -1 : closeParen(value, at + 3);
     if (close < 0) {
       out += value.slice(from);
-      // an empty fallback (`var(--tw-blur,)`) leaves a doubled space behind
-      return fell ? out.replace(/\s+/g, ' ').trim() : out;
+      // an empty value or fallback (`var(--tw-blur,)`) leaves a doubled space behind
+      return collapse(out);
     }
     const inner = value.slice(at + 4, close);
     const name = varName(inner);
@@ -274,7 +270,6 @@ export function resolveValue(value: string, known: Record<string, string>, seen:
       text = resolveValue(known[name], known, [...seen, name]);
     } else if (comma >= 0) {
       text = resolveValue(inner.slice(comma + 1).trim(), known, seen);
-      fell = true;
     }
     out += value.slice(from, at) + text;
     from = close + 1;
@@ -300,15 +295,16 @@ type Kind =
   | 'height'
   | 'value';
 
-export const CATEGORIES: readonly {
-  id: TailwindCategoryId;
-  title: string;
-  stem: string;
-  property: string;
-  kind: Kind;
-  /** the theme namespaces the utility reads, in Tailwind's order: the first with the class's suffix gives its value */
-  reads?: string[];
-}[] = [
+export const CATEGORIES: readonly ({ id: TailwindCategoryId; title: string; kind: Kind } & (
+  | {
+      stem: string;
+      property: string;
+      /** the theme namespaces the utility reads, in Tailwind's order: the first with the class's suffix gives its value */
+      reads: string[];
+    }
+  // filled in from the theme and the other categories, with no stem of its own
+  | { stem?: undefined }
+))[] = [
   {
     id: 'background-color',
     title: 'Background Color',
@@ -424,9 +420,9 @@ export const CATEGORIES: readonly {
     reads: ['shadow']
   },
   { id: 'opacity', title: 'Opacity', stem: 'opacity', property: 'opacity', kind: 'box', reads: ['opacity'] },
-  { id: 'breakpoints', title: 'Breakpoints', stem: 'breakpoint', property: '', kind: 'value' },
+  { id: 'breakpoints', title: 'Breakpoints', kind: 'value' },
   { id: 'z-index', title: 'Z-index', stem: 'z', property: 'z-index', kind: 'value', reads: ['z-index'] },
-  { id: 'spacing', title: 'Spacing', stem: 'p', property: 'padding', kind: 'width' }
+  { id: 'spacing', title: 'Spacing', kind: 'width' }
 ];
 
 const UNIT_PX: Record<string, number> = { '': 1, px: 1, rem: 16, em: 16 };
@@ -446,7 +442,6 @@ function operand(text: string): number | null {
 export function sizeOf(value: string, property: string): number | null {
   // `none` and `shadow-none`'s `0 0 #0000`
   if (/^(none|0(px)?( 0(px)?)* #0000)$/.test(value)) return 0;
-  if (property === 'line-height' && /^[+-]?[\d.]+$/.test(value)) return Number(value) * 16;
   // the default scale is in percent, a project's opacity often a plain number
   if (property === 'opacity' && /^[+-]?[\d.]+%$/.test(value)) return parseFloat(value) / 100;
   const calc = /^calc\((.+)\)$/.exec(value);
@@ -462,7 +457,9 @@ export function sizeOf(value: string, property: string): number | null {
     else if (parts[i] === '/') term /= next;
     else [sum, term] = [sum + term, parts[i] === '+' ? next : -next];
   }
-  return term === null ? null : sum + term;
+  // a length ends in a unit after a digit, unlike `1e1` or `infinity`
+  const multiple = property === 'line-height' && !parts.some((p) => /\d[a-z]+$/i.test(p));
+  return term === null ? null : (sum + term) * (multiple ? 16 : 1);
 }
 
 /** `index` is the token's place in the theme, -1 outside it; `size` is from `sizeOf` */
@@ -523,7 +520,7 @@ export function extractTokens(
   );
   const matches = (name: string, stem: string) => name === stem || name.startsWith(`${stem}-`);
 
-  const stems = CATEGORIES.filter((c) => c.property);
+  const stems = CATEGORIES.filter((c) => c.stem !== undefined);
   const names = system
     .getClassList()
     .map(([name]) => name)
@@ -593,7 +590,7 @@ export function extractTokens(
 
   const themeIndex = new Map(entries.map(([key], i) => [key, i]));
   const byCategory = new Map<TailwindCategoryId, TailwindToken[]>();
-  for (const { id, stem, property, reads = [], kind } of stems) {
+  for (const { id, stem, property, reads, kind } of stems) {
     const tokens: Ordered[] = [];
     for (const name of names) {
       if (!matches(name, stem)) continue;
