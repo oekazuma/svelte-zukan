@@ -668,7 +668,8 @@ describe('the Tailwind CSS page', () => {
         '--default-mono-font-family': '--theme(--font-mono, initial)',
         '--color-white': '#fff',
         '--shadow-sm': '0 1px 2px #0003',
-        '--color-current': 'currentcolor'
+        '--color-current': 'currentcolor',
+        '--color-text': 'currentColor'
       }
     };
     const screen = await render(App, { props: props('#/tailwind?category=full-config', [item(grouped)]) });
@@ -682,7 +683,7 @@ describe('the Tailwind CSS page', () => {
         .getByRole('button')
         .elements()
         .map((b) => b.textContent!.trim())
-    ).toEqual(['--color-brand-500', '--color-white', '--color-current']);
+    ).toEqual(['--color-brand-500', '--color-white', '--color-current', '--color-text']);
     const swatches = Object.fromEntries(
       [...screen.container.querySelectorAll('tbody tr')].map((tr) => [
         tr.querySelector('button')!.textContent!.trim(),
@@ -693,6 +694,7 @@ describe('the Tailwind CSS page', () => {
       '--color-brand-500': 'rgb(255, 62, 0)',
       '--color-white': 'rgb(255, 255, 255)',
       '--color-current': null,
+      '--color-text': null,
       '--text-lg': null,
       '--shadow-sm': null,
       '--default-font-family': null,

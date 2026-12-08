@@ -32,6 +32,7 @@ describe('highlight', () => {
       'comment:// note',
       'keyword:let'
     ]);
+    expect(kinds('<!-- a -->\n/* b */')).toEqual(['comment:<!-- a -->', 'comment:/* b */']);
   });
 
   it('does not take an arrow or a comparison for a tag', () => {
@@ -84,13 +85,22 @@ describe('highlight', () => {
     expect(kinds('const a = `open')).toEqual(['keyword:const']);
   });
 
+  it('reads escapes, braces, quotes and templates inside a template literal', () => {
+    for (const string of ['`x \\` y`', '`x ${`}`} y`', "`x ${'`'} y`", '`${"\\"`"}`', '`${fn({ a: 1 }, `b`)}`'])
+      expect(kinds(`const a = ${string};`)).toEqual(['keyword:const', `string:${string}`]);
+  });
+
+  it('takes no string from a template literal left open', () => {
+    for (const code of ['`open', '`${open', '`${`open', '`${"open']) expect(kinds(code)).toEqual([]);
+  });
+
   it('covers every character exactly once', () => {
-    const code = '<script lang="ts">\n  let a = 1; // one\n</script>\n\n<p class="x">{a}</p>';
-    expect(
-      highlight(code)
-        .map((p) => p.text)
-        .join('')
-    ).toBe(code);
+    for (const code of ['<script lang="ts">\n  let a = 1; // one\n</script>\n\n<p class="x">{a}</p>', 'let a = 1'])
+      expect(
+        highlight(code)
+          .map((p) => p.text)
+          .join('')
+      ).toBe(code);
   });
   it('reads a backtick in a quoted string inside ${} as part of that string', () => {
     expect(kinds('const x = `a ${"`"} b`;')).toEqual(['keyword:const', 'string:`a ${"`"} b`']);

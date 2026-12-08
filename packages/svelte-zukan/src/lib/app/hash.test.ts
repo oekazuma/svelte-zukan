@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatHash, formatTailwindHash, parseHash } from './hash.js';
+import { followsHere, formatHash, formatTailwindHash, parseHash } from './hash.js';
 
 describe('parseHash / formatHash', () => {
   it.each(['', '#', '#/'])('%j is the list', (hash) => {
@@ -113,5 +113,31 @@ describe('the Tailwind page', () => {
     expect(hash).toBe('#/tailwind?source=app&category=background-color&q=bg%20brand%2B500%26x');
     expect(parseHash(hash)).toMatchObject({ source: 'app', category: 'background-color', q: 'bg brand+500&x' });
     expect(formatTailwindHash('app', undefined, '')).toBe('#/tailwind?source=app');
+  });
+});
+
+describe('followsHere', () => {
+  const click = (init: Partial<MouseEvent> = {}) =>
+    ({
+      defaultPrevented: false,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      ...init
+    }) as MouseEvent;
+  const link = (target = '') => ({ target }) as HTMLAnchorElement;
+
+  it('follows a plain primary click on a link for this tab', () => {
+    expect(followsHere(click(), link())).toBe(true);
+    expect(followsHere(click(), link('_self'))).toBe(true);
+  });
+
+  it('leaves a click a handler took, another button, a modifier or another target to the browser', () => {
+    expect(followsHere(click({ defaultPrevented: true }), link())).toBe(false);
+    expect(followsHere(click({ button: 1 }), link())).toBe(false);
+    expect(followsHere(click({ metaKey: true }), link())).toBe(false);
+    expect(followsHere(click(), link('_blank'))).toBe(false);
   });
 });
