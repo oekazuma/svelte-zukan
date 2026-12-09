@@ -30,7 +30,7 @@ export function startMeasure(doc: Document): () => void {
   const label = doc.createElement('div');
   label.style.cssText =
     'position:fixed;padding:2px 6px;border-radius:4px;background:#1f2328;color:#fff;' +
-    'font:12px/1.4 ui-monospace,monospace;white-space:nowrap';
+    'font:12px/1.4 ui-monospace,monospace;box-sizing:border-box;overflow-wrap:anywhere';
   layer.append(label);
 
   const place = (el: HTMLElement, left: number, top: number, width: number, height: number, widths: number[]) => {
@@ -58,11 +58,15 @@ export function startMeasure(doc: Document): () => void {
     const name = target.tagName.toLowerCase() + classes.map((c) => `.${c}`).join('');
     label.textContent = `${name}  ${Math.round(r.width * 100) / 100} × ${Math.round(r.height * 100) / 100}`;
     if (!layer.isConnected) doc.documentElement.append(layer);
+    const view = doc.documentElement;
+    // measured at the left edge, where the last element's position does not narrow it; it wraps only when it is wider
+    // than the frame
+    label.style.left = '0px';
+    label.style.maxWidth = `${view.clientWidth}px`;
+    const size = label.getBoundingClientRect();
     // below the element when there is no room above it, and over it when there is none below either: a fitted preview
     // ends right below its content
-    const above = r.top - m[0] - 24;
-    const view = doc.documentElement;
-    const size = label.getBoundingClientRect();
+    const above = r.top - m[0] - size.height - 4;
     const top = Math.min(above >= 0 ? above : r.bottom + m[2] + 4, view.clientHeight - size.height);
     label.style.left = `${Math.max(0, Math.min(r.left - m[3], view.clientWidth - size.width))}px`;
     label.style.top = `${Math.max(0, top)}px`;
