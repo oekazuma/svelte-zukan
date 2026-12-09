@@ -577,6 +577,24 @@ describe('App', () => {
     }
   });
 
+  it('marks no heading after a jump back above the first one', async () => {
+    const { props } = setup('#/ui/Card');
+    props.catalog[0].meta = withProps();
+    const screen = await render(App, { props });
+    document.body.style.minHeight = '5000px';
+    try {
+      await scrollToProps(screen);
+      scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+      const toc = screen.getByRole('navigation', { name: 'On this page' });
+      await expect.element(toc.getByRole('link', { name: 'Two' })).toHaveAttribute('aria-current', 'location');
+      scrollTo({ top: 0, behavior: 'instant' });
+      await expect.element(toc.getByRole('link', { name: 'Two' })).not.toHaveAttribute('aria-current');
+      expect(toc.element().querySelector('[aria-current]')).toBeNull();
+    } finally {
+      document.body.style.minHeight = '';
+    }
+  });
+
   it('F with the props in view expands the first section', async () => {
     const { props } = setup('#/ui/Card');
     props.catalog[0].meta = withProps();

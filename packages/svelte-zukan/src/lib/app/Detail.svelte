@@ -90,11 +90,12 @@
     }
   });
   // the observer misses a heading that one frame carries from below the top third to above the window, as dragging
-  // the scrollbar or a find in the page does, and one that a pin never let it report
+  // the scrollbar or a find in the page does, and one that a pin never let it report; and it marks only a heading
+  // that enters the top third, so it never clears the mark once every heading is below it again
   function onscroll() {
     if (pinned) return;
     const last = [...headings].findLast(([, h]) => h.getBoundingClientRect().top <= innerHeight * 0.34);
-    if (last) active = last[0];
+    active = last?.[0] ?? null;
   }
 
   let expandedTitle = $state<string | null>(null);
