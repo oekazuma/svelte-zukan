@@ -37,6 +37,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   history.replaceState(null, '', location.pathname + location.search);
+  // T stores the theme it switches to
+  localStorage.removeItem('svelte-zukan:theme');
 });
 
 describe('App', () => {
@@ -472,15 +474,22 @@ describe('App', () => {
       const screen = await render(App, { props });
       await expect.element(screen.getByTestId('wrapper').getByText('two')).toBeInTheDocument();
       const theme = document.documentElement.style.colorScheme;
-      for (const [key, init] of [
-        ['k', mod],
-        ['j', {}],
-        ['t', {}],
-        ['?', {}]
-      ] as const)
-        expect(press(key, init).defaultPrevented, key).toBe(false);
-      await setHash('#/preview/ui/Card?section=Two&x');
-      expect(location.hash).toBe('#/preview/ui/Card?section=Two&x');
+      const reached: string[] = [];
+      const listener = (e: KeyboardEvent) => reached.push(e.key);
+      document.body.addEventListener('keydown', listener);
+      try {
+        for (const [key, init] of [
+          ['k', mod],
+          ['j', {}],
+          ['t', {}],
+          ['?', {}]
+        ] as const)
+          expect(press(key, init).defaultPrevented, key).toBe(false);
+      } finally {
+        document.body.removeEventListener('keydown', listener);
+      }
+      expect(reached).toEqual(['k', 'j', 't', '?']);
+      expect(location.hash).toBe('#/preview/ui/Card?section=Two');
       expect(document.documentElement.style.colorScheme).toBe(theme);
     });
 
@@ -517,17 +526,20 @@ describe('App', () => {
     });
   });
 
-  it("starts from the system's color scheme when no theme is stored", async () => {
+  it.each([
+    [true, 'dark'],
+    [false, 'light']
+  ])("starts from the system's color scheme when no theme is stored (dark: %s)", async (dark, theme) => {
     const real = window.matchMedia.bind(window);
     const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
       const list = real(query);
-      if (query === '(prefers-color-scheme: dark)') Object.defineProperty(list, 'matches', { value: true });
+      if (query === '(prefers-color-scheme: dark)') Object.defineProperty(list, 'matches', { value: dark });
       return list;
     });
     try {
       const { props } = setup('');
       const screen = await render(App, { props });
-      expect(screen.container.querySelector('.zukan')!.getAttribute('data-theme')).toBe('dark');
+      expect(screen.container.querySelector('.zukan')!.getAttribute('data-theme')).toBe(theme);
     } finally {
       spy.mockRestore();
     }
@@ -539,10 +551,14 @@ describe('App', () => {
     const screen = await render(App, { props });
     await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
     expect(history.state).toEqual({ kept: 1, zukanHash: '#/ui/Card' });
-    // a state that is no object has nothing to keep
+  });
+
+  it('replaces a history state that is no object, which has nothing to keep', async () => {
+    const { props } = setup('#/ui/Card');
     history.replaceState('kept', '');
-    await setHash('#/ui/Nope');
-    expect(history.state).toEqual({ zukanHash: '#/ui/Nope' });
+    const screen = await render(App, { props });
+    await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+    expect(history.state).toEqual({ zukanHash: '#/ui/Card' });
   });
 
   it('has no Tailwind item without Tailwind data', async () => {
@@ -743,6 +759,23 @@ describe('App', () => {
       await scrollToProps(screen);
       await userEvent.keyboard('f');
       await expect.poll(() => document.querySelector('.preview.expanded iframe')?.getAttribute('title')).toBe('One');
+    } finally {
+      document.body.style.minHeight = '';
+    }
+  });
+
+  it('a link in the doc to a section scrolls to it and leaves the keyboard on the link', async () => {
+    const { props } = setup('#/ui/Card');
+    props.catalog[0].meta = withProps('<p><a href="#/ui/Card?section=Two">to two</a></p>');
+    const screen = await render(App, { props });
+    document.body.style.minHeight = '5000px';
+    try {
+      const link = screen.getByRole('link', { name: 'to two' });
+      await link.click();
+      await expect.poll(() => location.hash).toBe('#/ui/Card?section=Two');
+      const two = screen.getByRole('heading', { level: 2, name: 'Two' });
+      await expect.poll(() => Math.round(two.element().getBoundingClientRect().top)).toBe(0);
+      await expect.element(link).toHaveFocus();
     } finally {
       document.body.style.minHeight = '';
     }
@@ -1730,6 +1763,14 @@ describe('App', () => {
     await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
   });
 
+  it('a preview follows a hash to another preview route', async () => {
+    const { props } = setup('#/preview/ui/Card?section=Two');
+    const screen = await render(App, { props });
+    await expect.element(screen.getByTestId('wrapper').getByText('two')).toBeInTheDocument();
+    await setHash('#/preview/ui/Card?section=One');
+    await expect.element(screen.getByTestId('wrapper').getByText('one')).toBeInTheDocument();
+  });
+
   it('a preview ignores hashes that are not preview routes', async () => {
     const { props } = setup('#/preview/ui/Card?section=Two');
     const screen = await render(App, { props });
@@ -1866,6 +1907,9 @@ describe('App', () => {
       window.scrollTo(0, 1000);
       expect(window.scrollY).toBe(1000);
       location.hash = '#/ui/Nope';
+      await expect.poll(() => window.scrollY).toBe(0);
+      window.scrollTo(0, 1000);
+      location.hash = '#/tailwind';
       await expect.poll(() => window.scrollY).toBe(0);
     } finally {
       document.body.style.minHeight = '';

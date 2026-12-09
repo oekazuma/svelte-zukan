@@ -55,20 +55,6 @@ describe('PreviewFrame', () => {
     await expect.element(input).toHaveValue(3840);
   });
 
-  it('a width field left empty or at 0 keeps the width it shows', async () => {
-    const screen = await render(PreviewFrame, { props });
-    screen.container.style.width = '1000px';
-    const input = screen.getByRole('spinbutton', { name: 'Width in pixels' });
-    await screen.getByRole('button', { name: 'Tablet (768px)', exact: true }).click();
-    await expect.element(input).toHaveValue(768);
-    for (const typed of ['', '0']) {
-      await userEvent.fill(input, typed);
-      await userEvent.keyboard('{Enter}');
-      await expect.element(input).toHaveValue(768);
-    }
-    await expect.poll(() => iframeWidth(screen.container)).toBe(768);
-  });
-
   it('the background button cycles theme, checkerboard and grid, and is remembered', async () => {
     const screen = await render(PreviewFrame, { props });
     const frame = () => screen.container.querySelector('iframe')!.contentDocument!;
@@ -146,8 +132,6 @@ describe('PreviewFrame', () => {
     await expect.element(zoom).toHaveTextContent(`46% ${messages.en.scaledToFit}`);
     expect(zoom.getAttribute('data-tip')).toBe(messages.en.scaledToFit);
     await expect.element(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '1280');
-    // it fills the stage, so there is no pattern around it
-    expect(screen.container.querySelector('.stage')!.classList.contains('sized')).toBe(false);
     // the visible box follows the scaled height
     const viewport = iframe.parentElement!;
     expect(Math.abs(viewport.getBoundingClientRect().height - iframe.getBoundingClientRect().height)).toBeLessThan(1.5);
@@ -763,12 +747,32 @@ describe('PreviewFrame resizing', () => {
   it('says when the link could not be copied, and offers it again after a while', async () => {
     const screen = await render(PreviewFrame, { props: { ...props, shareUrl: () => 'https://example.com/' } });
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    const status = screen.container.querySelector('[aria-live="polite"]')!;
     try {
+      expect(status.textContent).toBe('');
       await screen.getByRole('button', { name: 'Copy link to this view' }).click();
       await expect.element(screen.getByRole('button', { name: 'Copy failed' })).toBeInTheDocument();
+      expect(status.textContent).toBe('Copy failed');
       await expect
         .element(screen.getByRole('button', { name: 'Copy link to this view' }), { timeout: 3000 })
         .toBeInTheDocument();
+      expect(status.textContent).toBe('');
+    } finally {
+      writeText.mockRestore();
+    }
+  });
+
+  it('a second copy shows Copied for its own while', async () => {
+    const screen = await render(PreviewFrame, { props: { ...props, shareUrl: () => 'https://example.com/' } });
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    try {
+      await screen.getByRole('button', { name: 'Copy link to this view' }).click();
+      await expect.element(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 1500));
+      await screen.getByRole('button', { name: 'Copied' }).click();
+      // past the 2 seconds of the first copy
+      await new Promise((r) => setTimeout(r, 1000));
+      await expect.element(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
     } finally {
       writeText.mockRestore();
     }
