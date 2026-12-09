@@ -51,8 +51,13 @@ describe('search', () => {
     expect(search([item('ui/Button')], '  ', null)).toEqual([]);
   });
 
+  it('ignores spaces around the query', () => {
+    expect(summary(search([item('ui/Button')], ' button ', null))).toEqual(['component:ui/Button:']);
+  });
+
   it('ranks name prefix, ID, section, prop name, prop description, description', () => {
     const items = [
+      item('ui/IconButton'),
       item('ui/Card', { doc: 'Shows a <button> in a card' }),
       item('ui/Dialog', { props: [{ name: 'open', description: 'Renders a close button' }] }),
       item('ui/Menu', { props: [{ name: 'buttonLabel', description: '' }] }),
@@ -62,6 +67,7 @@ describe('search', () => {
     ];
     expect(summary(search(items, 'BUTTON', null))).toEqual([
       'component:ui/Button:',
+      'component:ui/IconButton:',
       'component:ui/buttons/Group:',
       'section:ui/Form:With a button',
       'prop:ui/Menu:buttonLabel',
@@ -95,6 +101,20 @@ describe('search', () => {
     expect(hit.snippet).toBe('…can bind:open with, so Escape closes it and the buttons…');
   });
 
+  it('cuts a snippet at the nearest space towards the match, never past the match', () => {
+    const snippet = (doc: string) => {
+      const [hit] = search([item('ui/A', { doc })], 'escape', null);
+      assert(hit.kind === 'description');
+      return hit.snippet;
+    };
+    // already between words
+    expect(snippet(`${'a'.repeat(9)} word ${'c'.repeat(24)} Escape`)).toBe(`…word ${'c'.repeat(24)} Escape`);
+    expect(snippet('Press Escape ' + 'b'.repeat(40))).toBe('Press Escape…');
+    // the only space is on the other side of the match: cut inside the word
+    expect(snippet(`${'a'.repeat(40)}Escape and more`)).toBe(`…${'a'.repeat(30)}Escape and more`);
+    expect(snippet('Press Escape' + 'b'.repeat(40))).toBe(`Press Escape${'b'.repeat(30)}…`);
+  });
+
   it('cuts the snippet around the match in the text as written, where lowercasing changes its length', () => {
     // `İ` lowercases to two code units, which would move an index found in the lowercased text past the match
     const doc = `${'İ'.repeat(40)} the target is described here, with more words after it`;
@@ -102,20 +122,25 @@ describe('search', () => {
     assert(hit.kind === 'description');
     expect(hit.snippet).toContain('the target is');
     // the query is matched literally
-    const [paren] = search([item('ui/A', { doc: 'call fn(a) here' })], 'fn(a', null);
+    const [paren] = search([item('ui/A', { doc: 'call fn(a) here' })], 'fn(a)', null);
     assert(paren.kind === 'description');
     expect(paren.snippet).toBe('call fn(a) here');
   });
 
   it('collapses whitespace in snippets', () => {
-    const [hit] = search([item('ui/A', { doc: 'one\n\n  two' })], 'two', null);
+    const [hit] = search([item('ui/A', { doc: '\none\n\n  two\n three\n' })], 'two', null);
     assert(hit.kind === 'description');
-    expect(hit.snippet).toBe('one two');
+    expect(hit.snippet).toBe('one two three');
   });
 
   it('a prop name match shows the start of its description', () => {
-    const [hit] = search([item('ui/A', { props: [{ name: 'size', description: 'The size' }] })], 'siz', null);
-    expect(hit).toMatchObject({ kind: 'prop', label: 'size', snippet: 'The size' });
+    const description = 'The\n  size of\tthe button, in pixels, which the theme can override for every instance';
+    const [hit] = search([item('ui/A', { props: [{ name: 'size', description }] })], 'siz', null);
+    expect(hit).toMatchObject({
+      kind: 'prop',
+      label: 'size',
+      snippet: 'The size of the button, in pixels, which the theme can…'
+    });
   });
 
   it('filters by group', () => {
@@ -155,6 +180,15 @@ describe('search', () => {
         'section:ui/Card:Long text',
         'tailwind:app/font-size:text-lg',
         'tailwind:app/full-config:--text-lg'
+      ]);
+    });
+
+    it('lists those starting with the query first, whatever their order in the theme', () => {
+      const tokens = ['shadow-text', 'text-sm'].map((c) => ({ class: c, cssVariable: null, value: 'x' }));
+      const items: TailwindSearchItem[] = [{ source: 'app', category: 'font-size', title: 'Font Size', tokens }];
+      expect(summary(search([], 'text', null, 20, items))).toEqual([
+        'tailwind:app/font-size:text-sm',
+        'tailwind:app/font-size:shadow-text'
       ]);
     });
 
