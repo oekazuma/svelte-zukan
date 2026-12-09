@@ -354,6 +354,24 @@ describe('App', () => {
     }
   });
 
+  it("opens the editor through Vite's endpoint under the app's base, which the catalog page is under too", async () => {
+    const { props } = setup('#/ui/Card');
+    Object.assign(props.catalog[0], { edit: { file: '/repo/src/Card.zukan.svelte', component: null } });
+    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValue(new Response(''));
+    const page = location.pathname + location.search;
+    history.replaceState(history.state, '', '/base/__zukan/' + location.hash);
+    try {
+      const screen = await render(App, { props });
+      await screen.getByRole('group', { name: 'Open in editor' }).getByRole('button').click();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `/base/__open-in-editor?file=${encodeURIComponent('/repo/src/Card.zukan.svelte')}`
+      );
+    } finally {
+      history.replaceState(history.state, '', page + location.hash);
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('without the files (a static build) there is nothing to open', async () => {
     const { props } = setup('#/ui/Card');
     const screen = await render(App, { props });
@@ -404,6 +422,127 @@ describe('App', () => {
     screen.getByRole('searchbox', { name: 'Search' }).element().focus();
     await userEvent.keyboard('j');
     await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+  });
+
+  describe('keys on the page', () => {
+    /** a key pressed on the page itself, with nothing focused */
+    const press = (key: string, init: KeyboardEventInit = {}, on: Element = document.body) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+      on.dispatchEvent(e);
+      return e;
+    };
+    const mod = modifier === '⌘' ? { metaKey: true } : { ctrlKey: true };
+    const searchOpen = () => document.querySelector<HTMLDialogElement>('.zukan dialog:not(.shortcuts)')!.open;
+
+    it('⌘K (Ctrl K) opens the search and takes the key from the browser; another letter does neither', async () => {
+      const screen = await render(App, { props: three() });
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+      expect(press('l', mod).defaultPrevented).toBe(false);
+      expect(searchOpen()).toBe(false);
+      expect(press('k', mod).defaultPrevented).toBe(true);
+      await expect.element(screen.getByRole('combobox')).toBeVisible();
+    });
+
+    it('takes the keys it acts on from the browser, and leaves the others', async () => {
+      const { props } = setup('#/ui/Card');
+      props.catalog.push({ group: 'ui', name: 'Tabs', dir: '', path: 'ui/Tabs', load, meta });
+      const screen = await render(App, { props });
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+      expect(press('x').defaultPrevented).toBe(false);
+      expect(press('t').defaultPrevented).toBe(true);
+      expect(press('f').defaultPrevented).toBe(true);
+      expect(press('j').defaultPrevented).toBe(true);
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Tabs/ })).toBeInTheDocument();
+      // the last one: the shortcuts are a modal dialog
+      expect(press('?').defaultPrevented).toBe(true);
+    });
+
+    it('J on the list goes to the first component', async () => {
+      const { props } = setup('');
+      props.catalog.push({ group: 'ui', name: 'Tabs', dir: '', path: 'ui/Tabs', load, meta });
+      const screen = await render(App, { props });
+      await expect.element(screen.getByRole('heading', { level: 1, name: 'Components' })).toBeInTheDocument();
+      await userEvent.keyboard('j');
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+    });
+
+    it('a preview leaves ⌘K and the keys of the catalog to the component', async () => {
+      const props = three();
+      location.hash = '#/preview/ui/Card?section=Two';
+      const screen = await render(App, { props });
+      await expect.element(screen.getByTestId('wrapper').getByText('two')).toBeInTheDocument();
+      const theme = document.documentElement.style.colorScheme;
+      for (const [key, init] of [
+        ['k', mod],
+        ['j', {}],
+        ['t', {}],
+        ['?', {}]
+      ] as const)
+        expect(press(key, init).defaultPrevented, key).toBe(false);
+      await setHash('#/preview/ui/Card?section=Two&x');
+      expect(location.hash).toBe('#/preview/ui/Card?section=Two&x');
+      expect(document.documentElement.style.colorScheme).toBe(theme);
+    });
+
+    it('a key typed into a text area or a list box, or pressed in a dialog, stays there', async () => {
+      const screen = await render(App, { props: three() });
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+      const root = document.querySelector('.zukan')!;
+      const theme = root.getAttribute('data-theme');
+      const fields = document.createElement('div');
+      fields.innerHTML = '<textarea></textarea><select><option>t</option></select>';
+      document.body.append(fields);
+      try {
+        for (const field of fields.children) expect(press('t', {}, field).defaultPrevented).toBe(false);
+        await userEvent.keyboard('?');
+        const shortcuts = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+        await expect.element(shortcuts).toBeVisible();
+        expect(press('t', {}, shortcuts.getByRole('button').element()).defaultPrevented).toBe(false);
+        expect(root.getAttribute('data-theme')).toBe(theme);
+      } finally {
+        fields.remove();
+      }
+    });
+
+    it('a search picked on the list opens the component', async () => {
+      const { props } = setup('');
+      props.catalog.push({ group: 'ui', name: 'Tabs', dir: '', path: 'ui/Tabs', load, meta });
+      const screen = await render(App, { props });
+      await expect.element(screen.getByRole('heading', { level: 1, name: 'Components' })).toBeInTheDocument();
+      await userEvent.keyboard(modifier === '⌘' ? '{Meta>}k{/Meta}' : '{Control>}k{/Control}');
+      await screen.getByRole('combobox').fill('Tabs');
+      await expect.element(screen.getByRole('option', { name: /Tabs/ })).toBeInTheDocument();
+      await userEvent.keyboard('{Enter}');
+      await expect.element(screen.getByRole('heading', { level: 1, name: /Tabs/ })).toBeInTheDocument();
+    });
+  });
+
+  it("starts from the system's color scheme when no theme is stored", async () => {
+    const real = window.matchMedia.bind(window);
+    const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+      const list = real(query);
+      if (query === '(prefers-color-scheme: dark)') Object.defineProperty(list, 'matches', { value: true });
+      return list;
+    });
+    try {
+      const { props } = setup('');
+      const screen = await render(App, { props });
+      expect(screen.container.querySelector('.zukan')!.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps the rest of the history entry's state when it remembers the route", async () => {
+    const { props } = setup('#/ui/Card');
+    history.replaceState({ kept: 1 }, '');
+    const screen = await render(App, { props });
+    await expect.element(screen.getByRole('heading', { level: 1, name: /Card/ })).toBeInTheDocument();
+    expect(history.state).toEqual({ kept: 1, zukanHash: '#/ui/Card' });
+    // a state that is no object has nothing to keep
+    history.replaceState('kept', '');
+    await setHash('#/ui/Nope');
+    expect(history.state).toEqual({ zukanHash: '#/ui/Nope' });
   });
 
   it('has no Tailwind item without Tailwind data', async () => {
@@ -607,6 +746,17 @@ describe('App', () => {
     } finally {
       document.body.style.minHeight = '';
     }
+  });
+
+  it('F expands the section in view, not the first one', async () => {
+    const { props } = setup('#/ui/Card?section=Two');
+    props.catalog[0].meta = withProps();
+    const screen = await render(App, { props });
+    await expect
+      .element(screen.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Two' }))
+      .toHaveAttribute('aria-current', 'location');
+    await userEvent.keyboard('f');
+    await expect.poll(() => document.querySelector('.preview.expanded iframe')?.getAttribute('title')).toBe('Two');
   });
 
   it('the next page starts with nothing marked or expanded', async () => {

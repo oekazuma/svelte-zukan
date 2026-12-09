@@ -55,6 +55,20 @@ describe('PreviewFrame', () => {
     await expect.element(input).toHaveValue(3840);
   });
 
+  it('a width field left empty or at 0 keeps the width it shows', async () => {
+    const screen = await render(PreviewFrame, { props });
+    screen.container.style.width = '1000px';
+    const input = screen.getByRole('spinbutton', { name: 'Width in pixels' });
+    await screen.getByRole('button', { name: 'Tablet (768px)', exact: true }).click();
+    await expect.element(input).toHaveValue(768);
+    for (const typed of ['', '0']) {
+      await userEvent.fill(input, typed);
+      await userEvent.keyboard('{Enter}');
+      await expect.element(input).toHaveValue(768);
+    }
+    await expect.poll(() => iframeWidth(screen.container)).toBe(768);
+  });
+
   it('the background button cycles theme, checkerboard and grid, and is remembered', async () => {
     const screen = await render(PreviewFrame, { props });
     const frame = () => screen.container.querySelector('iframe')!.contentDocument!;
@@ -66,6 +80,16 @@ describe('PreviewFrame', () => {
     expect(sessionStorage.getItem('svelte-zukan:background')).toBe('grid');
     await screen.getByRole('button', { name: 'Background: Grid' }).click();
     await expect.poll(() => frame().head.textContent).not.toContain('gradient');
+  });
+
+  it("draws the checkerboard and the grid in the theme's colors", async () => {
+    const screen = await render(PreviewFrame, { props });
+    const frame = () => screen.container.querySelector('iframe')!.contentDocument!;
+    await expect.poll(() => frame().readyState).toBe('complete');
+    await screen.getByRole('button', { name: 'Background: Theme' }).click();
+    await expect.poll(() => frame().head.textContent).toContain('html{background:#ffffff conic-gradient(#e4e6ea 25%');
+    await screen.rerender({ ...props, theme: 'dark' });
+    await expect.poll(() => frame().head.textContent).toContain('html{background:#0d1117 conic-gradient(#262c36 25%');
   });
 
   it('every preview on the page follows a background change', async () => {
@@ -122,6 +146,8 @@ describe('PreviewFrame', () => {
     await expect.element(zoom).toHaveTextContent(`46% ${messages.en.scaledToFit}`);
     expect(zoom.getAttribute('data-tip')).toBe(messages.en.scaledToFit);
     await expect.element(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '1280');
+    // it fills the stage, so there is no pattern around it
+    expect(screen.container.querySelector('.stage')!.classList.contains('sized')).toBe(false);
     // the visible box follows the scaled height
     const viewport = iframe.parentElement!;
     expect(Math.abs(viewport.getBoundingClientRect().height - iframe.getBoundingClientRect().height)).toBeLessThan(1.5);
@@ -158,6 +184,22 @@ describe('PreviewFrame resizing', () => {
     await expect.element(handle).toHaveAttribute('aria-valuenow', '200');
     await userEvent.keyboard('{End}');
     await expect.element(handle).toHaveAttribute('aria-valuenow', '986');
+  });
+
+  it('the grip takes the keys it resizes with from the page, and leaves the others', async () => {
+    const screen = await render(PreviewFrame, { props });
+    screen.container.style.width = '1000px';
+    const handle = screen.getByRole('separator');
+    await expect.element(handle).toHaveAttribute('aria-valuenow', '986');
+    const press = (key: string) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      handle.element().dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press('a')).toBe(false);
+    expect(press('ArrowUp')).toBe(false);
+    await expect.element(handle).toHaveAttribute('aria-valuenow', '986');
+    expect(['ArrowLeft', 'ArrowRight', 'Home', 'End'].map(press)).toEqual([true, true, true, true]);
   });
 
   it('arrow keys keep a width wider than the stage, scaled', async () => {
@@ -716,6 +758,20 @@ describe('PreviewFrame resizing', () => {
     expect(screen.getByRole('link', { name: 'Open in new tab' }).element().getAttribute('href')).toBe(
       '/x#/preview/ui/A?theme=dark'
     );
+  });
+
+  it('says when the link could not be copied, and offers it again after a while', async () => {
+    const screen = await render(PreviewFrame, { props: { ...props, shareUrl: () => 'https://example.com/' } });
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    try {
+      await screen.getByRole('button', { name: 'Copy link to this view' }).click();
+      await expect.element(screen.getByRole('button', { name: 'Copy failed' })).toBeInTheDocument();
+      await expect
+        .element(screen.getByRole('button', { name: 'Copy link to this view' }), { timeout: 3000 })
+        .toBeInTheDocument();
+    } finally {
+      writeText.mockRestore();
+    }
   });
 
   it('has no copy-link button without a share URL', async () => {
@@ -1442,6 +1498,21 @@ describe('PreviewFrame tools', () => {
     await expect.element(screen.getByRole('button', { name: 'Expand' })).toHaveFocus();
   });
 
+  it('expanding leaves the focus inside the preview where it is, and leaving leaves it where it went', async () => {
+    const screen = await render(PreviewFrame, { props });
+    const input = screen.getByRole('spinbutton', { name: 'Width in pixels' });
+    input.element().focus();
+    // a click that takes no focus, as F on the catalog page
+    (screen.getByRole('button', { name: 'Expand' }).element() as HTMLElement).click();
+    await expect.element(screen.getByRole('button', { name: 'Exit expanded view (Esc)' })).toBeInTheDocument();
+    await expect.element(input).toHaveFocus();
+    const mobile = screen.getByRole('button', { name: 'Mobile (375px)', exact: true });
+    mobile.element().focus();
+    (screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).element() as HTMLElement).click();
+    await expect.element(screen.getByRole('button', { name: 'Expand' })).toBeInTheDocument();
+    await expect.element(mobile).toHaveFocus();
+  });
+
   // as in Firefox before 125, where `matches` throws on the unknown `:popover-open`
   it('leaves the expanded view with Escape in a browser without popovers', async () => {
     const showPopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')!;
@@ -1785,6 +1856,80 @@ describe('PreviewFrame tools', () => {
     expect(tip.getBoundingClientRect().right).toBeLessThanOrEqual(document.documentElement.clientWidth);
     await userEvent.keyboard('{Escape}');
     await expect.poll(() => tip.matches(':popover-open')).toBe(false);
+  });
+
+  describe('a tooltip', () => {
+    const open = (tip: HTMLElement) => tip.matches(':popover-open');
+    const over = (el: Element, pointerType = 'mouse') =>
+      el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType }));
+    /** renders with the pointer, which the previous test left where it was, off the controls */
+    async function mount() {
+      const screen = await render(PreviewFrame, { props });
+      await screen.getByRole('spinbutton', { name: 'Width in pixels' }).hover();
+      return { screen, tip: screen.container.querySelector<HTMLElement>('.tip')! };
+    }
+
+    it('is centred below its control, inside the window at the left edge, and above it near the bottom', async () => {
+      await page.viewport(1280, 800);
+      try {
+        await placed();
+      } finally {
+        await page.viewport(414, 896);
+      }
+    });
+
+    async function placed() {
+      const { screen, tip } = await mount();
+      const at = async (name: string) => {
+        const el = screen.getByRole('button', { name, exact: true }).element();
+        over(el);
+        await expect.poll(() => open(tip) && tip.textContent).toBe(name);
+        return { r: el.getBoundingClientRect(), t: tip.getBoundingClientRect() };
+      };
+      const { clientWidth } = document.documentElement;
+      screen.container.style.width = `${clientWidth}px`;
+      const middle = await at('Show outlines');
+      expect(middle.t.left + middle.t.width / 2).toBeCloseTo(middle.r.left + middle.r.width / 2, 0);
+      expect(middle.t.top).toBeCloseTo(middle.r.bottom, 0);
+      // the first control is at the left edge, with 6px kept clear
+      const first = await at('Mobile (375px)');
+      expect(first.r.left + first.r.width / 2 - first.t.width / 2).toBeLessThan(6);
+      expect(first.t.left).toBe(6);
+      screen.container.style.paddingTop = `${innerHeight - 40}px`;
+      try {
+        // the pointer goes with the toolbar, off its controls
+        await screen.getByRole('spinbutton', { name: 'Width in pixels' }).hover();
+        const low = await at('Show outlines');
+        expect(low.t.bottom).toBeCloseTo(low.r.top, 0);
+      } finally {
+        screen.container.style.paddingTop = '';
+      }
+    }
+
+    it('is not shown for a touch', async () => {
+      const { screen, tip } = await mount();
+      over(screen.getByRole('button', { name: 'Show outlines' }).element(), 'touch');
+      await new Promise((r) => setTimeout(r, 300));
+      expect(open(tip)).toBe(false);
+    });
+
+    it('that the pointer leaves before it shows never shows', async () => {
+      const { screen, tip } = await mount();
+      const button = screen.getByRole('button', { name: 'Show outlines' }).element();
+      over(button);
+      button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(open(tip)).toBe(false);
+    });
+
+    it('goes when the focus leaves its control', async () => {
+      const { screen, tip } = await mount();
+      screen.getByRole('button', { name: 'Mobile (375px)', exact: true }).element().focus();
+      await userEvent.tab();
+      await expect.poll(() => open(tip) && tip.textContent).toBe('Tablet (768px)');
+      (document.activeElement as HTMLElement).blur();
+      await expect.poll(() => open(tip)).toBe(false);
+    });
   });
 
   it('wraps a tooltip wider than a narrow screen inside it', async () => {
