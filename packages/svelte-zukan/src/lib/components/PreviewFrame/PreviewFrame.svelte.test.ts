@@ -55,6 +55,20 @@ describe('PreviewFrame', () => {
     await expect.element(input).toHaveValue(3840);
   });
 
+  it('a width field left empty or at 0 keeps the width it shows', async () => {
+    const screen = await render(PreviewFrame, { props });
+    screen.container.style.width = '1000px';
+    const input = screen.getByRole('spinbutton', { name: 'Width in pixels' });
+    await screen.getByRole('button', { name: 'Tablet (768px)', exact: true }).click();
+    await expect.element(input).toHaveValue(768);
+    for (const typed of ['', '0']) {
+      await userEvent.fill(input, typed);
+      await userEvent.keyboard('{Enter}');
+      await expect.element(input).toHaveValue(768);
+    }
+    await expect.poll(() => iframeWidth(screen.container)).toBe(768);
+  });
+
   it('the background button cycles theme, checkerboard and grid, and is remembered', async () => {
     const screen = await render(PreviewFrame, { props });
     const frame = () => screen.container.querySelector('iframe')!.contentDocument!;
@@ -122,6 +136,8 @@ describe('PreviewFrame', () => {
     await expect.element(zoom).toHaveTextContent(`46% ${messages.en.scaledToFit}`);
     expect(zoom.getAttribute('data-tip')).toBe(messages.en.scaledToFit);
     await expect.element(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '1280');
+    // it fills the stage, so there is no pattern around it
+    expect(screen.container.querySelector('.stage')!.classList.contains('sized')).toBe(false);
     // the visible box follows the scaled height
     const viewport = iframe.parentElement!;
     expect(Math.abs(viewport.getBoundingClientRect().height - iframe.getBoundingClientRect().height)).toBeLessThan(1.5);

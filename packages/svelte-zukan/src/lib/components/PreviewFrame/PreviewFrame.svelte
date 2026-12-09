@@ -152,7 +152,7 @@
   const current = $derived(width === null ? max : Math.min(MAX_WIDTH, Math.max(min, width)));
   const scale = $derived(max > 0 && current > max ? max / current : 1);
   /** narrower than the stage: centered on a patterned stage, so the device's edges are visible */
-  const sized = $derived(width !== null && stageWidth > 0 && current < max);
+  const sized = $derived(current < max);
 
   function clamp(value: number) {
     return Math.min(max, Math.max(min, value));
@@ -328,7 +328,7 @@
 
   function setWidthFrom(input: HTMLInputElement) {
     const value = Math.round(Number(input.value));
-    if (input.value !== '' && value > 0) width = Math.min(MAX_WIDTH, Math.max(min, value));
+    if (value > 0) width = Math.min(MAX_WIDTH, Math.max(min, value));
     input.value = String(Math.round(current));
   }
 
