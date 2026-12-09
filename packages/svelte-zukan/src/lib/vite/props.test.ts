@@ -391,7 +391,7 @@ describe('extractProps', () => {
 
   it("drops a type's trailing commas, which Prettier writes on broken lines", () => {
     const found = extractProps(
-      ts(`  let { onpick, pair, map, mark }: {
+      ts(`  let { onpick, pair, map, mark, nested }: {
     onpick: (
       item: string,
       index: number, // the position
@@ -405,6 +405,12 @@ describe('extractProps', () => {
       number,
     >;
     mark?: 'a,)' | \`b,]\`;
+    nested?: Map<
+      [
+        string,
+      ],
+      number,
+    >;
   } = $props();`),
       'W.svelte'
     );
@@ -412,7 +418,8 @@ describe('extractProps', () => {
       ['onpick', '(item: string, index: number) => void'],
       ['pair', '[string, number]'],
       ['map', 'Record<string, number>'],
-      ['mark', "'a,)' | `b,]`"]
+      ['mark', "'a,)' | `b,]`"],
+      ['nested', 'Map<[string], number>']
     ]);
   });
 
@@ -1321,6 +1328,16 @@ export interface HTMLButtonAttributes extends HTMLAttributes<HTMLButtonElement> 
     const found = read(file)!;
     expect(found.typeName).toBe('Props');
     expect(found.props.map((p) => [p.name, p.type])).toEqual([['size', null]]);
+  });
+
+  it('does not read a subpath that its exports block with null, though a shorter pattern matches it', () => {
+    write(
+      'node_modules/plain/package.json',
+      JSON.stringify({ exports: { './*': './dist/*.d.ts', './internal/*': null } })
+    );
+    write('node_modules/plain/dist/internal/card.d.ts', 'export type Props = { size?: number };\n');
+    const file = component("  import type { Props } from 'plain/internal/card';\n  let { size }: Props = $props();");
+    expect(read(file)!.props.map((p) => [p.name, p.type])).toEqual([['size', null]]);
   });
 
   it('reads a package whose name ends in .js', () => {

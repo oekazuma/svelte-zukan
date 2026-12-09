@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countTokens, groupVariables } from './tailwind-filter.js';
+import { countTokens, filterVariables, groupVariables } from './tailwind-filter.js';
 
 describe('groupVariables', () => {
   it('groups by namespace in Tailwind order, the longest namespace first, unknown ones last', () => {
@@ -27,6 +27,35 @@ describe('groupVariables', () => {
     ]);
   });
 
+  it('knows every namespace of Tailwind CSS theme', () => {
+    const namespaces = [
+      'color',
+      'font',
+      'text',
+      'font-weight',
+      'tracking',
+      'leading',
+      'breakpoint',
+      'container',
+      'spacing',
+      'radius',
+      'shadow',
+      'inset-shadow',
+      'drop-shadow',
+      'text-shadow',
+      'blur',
+      'perspective',
+      'aspect',
+      'ease',
+      'animate',
+      'default'
+    ];
+    const variables = [...namespaces].reverse().map((ns): [string, string] => [`--${ns}-x`, 'x']);
+    expect(groupVariables(variables, null).map((g) => g.title)).toEqual(
+      namespaces.map((ns) => (ns === 'spacing' ? '--spacing' : `--${ns}-*`))
+    );
+  });
+
   it('reads the namespace after the prefix', () => {
     expect(
       groupVariables(
@@ -37,6 +66,15 @@ describe('groupVariables', () => {
         'tw'
       ).map((g) => g.title)
     ).toEqual(['--tw-color-*', null]);
+  });
+});
+
+describe('filterVariables', () => {
+  it('matches a name or a value, ignoring case and the spaces around the query', () => {
+    const variables = { '--color-red': 'red', '--spacing': '0.25rem' };
+    expect(filterVariables(variables, ' RED ')).toEqual([['--color-red', 'red']]);
+    expect(filterVariables(variables, '0.25')).toEqual([['--spacing', '0.25rem']]);
+    expect(filterVariables(variables, '  ')).toEqual(Object.entries(variables));
   });
 });
 

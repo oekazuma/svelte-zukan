@@ -17,6 +17,7 @@ describe('unionMembers', () => {
 
   it('does not split inside a string literal', () => {
     expect(unionMembers('\'a | b\' | "c | (d" | `e | f`')).toEqual(["'a | b'", '"c | (d"', '`e | f`']);
+    expect(unionMembers("'it\\'s' | 'b'")).toEqual(["'it\\'s'", "'b'"]);
   });
 
   it('keeps a type without a union whole', () => {

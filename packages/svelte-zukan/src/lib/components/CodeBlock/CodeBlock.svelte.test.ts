@@ -47,6 +47,25 @@ describe('CodeBlock', () => {
     expect(screen.container.querySelector('details')!.open).toBe(true);
   });
 
+  it('shows Copied until two seconds after the last copy', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const screen = await renderOpen({ code: '<a />' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const button = screen.getByRole('button', { name: 'Copy' }).element() as HTMLButtonElement;
+      button.click();
+      await expect.element(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(1500);
+      button.click();
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect.element(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect.element(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('copy failure is shown', async () => {
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
     const screen = await renderOpen({ code: '<a />' });
