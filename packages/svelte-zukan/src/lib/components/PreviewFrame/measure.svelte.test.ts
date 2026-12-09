@@ -14,11 +14,57 @@ function hover(css: string, className = '', height = 216) {
   target.style.cssText = css;
   target.className = className;
   doc.body.append(target);
-  startMeasure(doc);
-  target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
-  const label = [...doc.documentElement.querySelectorAll<HTMLElement>('[aria-hidden="true"] > div')].at(-1)!;
-  return { label: label.getBoundingClientRect(), view: doc.documentElement };
+  const stop = startMeasure(doc);
+  const move = (el: Element) => el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  move(target);
+  const layer = doc.documentElement.querySelector('[aria-hidden="true"]')!;
+  const [margin, border, padding, label] = [...layer.children].map((el) => el.getBoundingClientRect());
+  return {
+    label,
+    boxes: { margin, border, padding },
+    target: target.getBoundingClientRect(),
+    text: layer.lastElementChild!.textContent,
+    view: doc.documentElement,
+    shown: () => layer.isConnected,
+    move: () => move(target),
+    stop
+  };
 }
+
+it("labels the element with its tag, its own classes and its size, leaving out Svelte's scoping class", () => {
+  const { text } = hover(
+    'position:absolute;top:60px;width:100.5px;height:50px',
+    'card svelte-1abc2de svelte-ui-card x-svelte-y'
+  );
+  expect(text).toBe('div.card.svelte-ui-card.x-svelte-y  100.5 × 50');
+});
+
+it('draws the margin, border and padding boxes around the element', () => {
+  const { boxes, target: r } = hover(
+    'position:absolute;top:60px;left:20px;width:100px;height:50px;margin:10px 6px 4px 2px;' +
+      'border:solid black;border-width:5px 3px 1px 7px;padding:8px 4px 2px 6px'
+  );
+  const rect = ({ left, top, width, height }: DOMRect) => ({ left, top, width, height });
+  expect(rect(boxes.margin)).toEqual({ left: r.left - 2, top: r.top - 10, width: r.width + 8, height: r.height + 14 });
+  expect(rect(boxes.border)).toEqual(rect(r));
+  expect(rect(boxes.padding)).toEqual({ left: r.left + 7, top: r.top + 5, width: r.width - 10, height: r.height - 6 });
+});
+
+it('hides over the root element and once the pointer leaves, and for good once stopped', () => {
+  const { shown, move, view, stop } = hover('height:50px');
+  expect(shown()).toBe(true);
+  view.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  expect(shown()).toBe(false);
+  move();
+  view.dispatchEvent(new PointerEvent('pointerleave'));
+  expect(shown()).toBe(false);
+  move();
+  expect(shown()).toBe(true);
+  stop();
+  expect(shown()).toBe(false);
+  move();
+  expect(shown()).toBe(false);
+});
 
 it('puts the size label above the element when there is room for it', () => {
   const { label } = hover('position:absolute;top:60px;width:100px;height:100px');

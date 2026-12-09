@@ -46,6 +46,24 @@ describe('WebMCP tools', () => {
     });
   });
 
+  it('describes a component by the first line of its description that is not a heading or blank', async () => {
+    const docs = [null, '# Icon\n', '# Tag\n   \n\tFirst line\n'];
+    const list = buildTools({
+      fetchCatalog: () =>
+        Promise.resolve({
+          components: docs.map((doc, i) => ({ ...catalog.components[0], id: `ui/${i}`, doc })),
+          uncataloged: []
+        }),
+      page: '/'
+    });
+    const out = JSON.parse(body(await tool(list, 'list_components').execute({})));
+    expect(out.components.map((c: { description: string | null }) => c.description)).toEqual([
+      null,
+      null,
+      'First line'
+    ]);
+  });
+
   it('returns one component, and an error for an unknown ID', async () => {
     expect(JSON.parse(body(await tool(tools, 'get_component').execute({ id: 'ui/Button' }))).name).toBe('Button');
     const missing = await tool(tools, 'get_component').execute({ id: 'ui/Nope' });
@@ -67,11 +85,15 @@ describe('WebMCP tools', () => {
   });
 
   it('opens a section at a width and theme by setting the catalog hash', async () => {
-    await tool(tools, 'open_component').execute({ id: 'ui/Button', section: 'Primary', width: 375, theme: 'dark' });
+    const open = tool(tools, 'open_component');
+    const result = await open.execute({ id: 'ui/Button', section: 'Primary', width: 375, theme: 'dark' });
+    expect(body(result)).toBe('Opened ui/Button.');
     expect(location.hash).toBe('#/ui/Button?section=Primary&width=375&theme=dark');
     // values outside the schema are dropped rather than written into the URL
-    await tool(tools, 'open_component').execute({ id: 'ui/Button', width: -1, theme: 'blue' });
-    expect(location.hash).toBe('#/ui/Button');
+    for (const width of [-1, 0, 1.5]) {
+      await open.execute({ id: 'ui/Button', width, theme: 'blue' });
+      expect(location.hash, String(width)).toBe('#/ui/Button');
+    }
   });
 
   it("reports the dev server's error when the catalog can not be listed", async () => {
@@ -100,6 +122,49 @@ describe('WebMCP tools', () => {
   it('has no accessibility tool without axe-core, and marks what only reads', () => {
     expect(tools.map((t) => t.name)).toEqual(['list_components', 'get_component', 'open_component']);
     expect(tools.map((t) => t.annotations.readOnlyHint)).toEqual([true, true, false]);
+  });
+
+  it('describes every input, and marks what only reads and that no tool reaches outside the catalog', () => {
+    const all = buildTools({
+      fetchCatalog: () => Promise.resolve(catalog),
+      page: '/',
+      axe: () => Promise.resolve(''),
+      tailwind: true
+    });
+    // the descriptions' wording is free, but none is empty
+    const shape = (schema: object) => JSON.parse(JSON.stringify(schema, (k, v) => (k === 'description' ? !!v : v)));
+    const id = { type: 'string', description: true };
+    const section = { type: 'string', description: true };
+    const theme = { type: 'string', enum: ['light', 'dark'] };
+    expect(Object.fromEntries(all.map((t) => [t.name, shape(t.inputSchema)]))).toEqual({
+      list_components: { type: 'object', properties: {} },
+      get_component: { type: 'object', properties: { id }, required: ['id'] },
+      open_component: {
+        type: 'object',
+        properties: { id, section, width: { type: 'integer', description: true }, theme },
+        required: ['id']
+      },
+      check_accessibility: {
+        type: 'object',
+        properties: { id, section, width: { type: 'integer', description: true, default: 1280 }, theme },
+        required: ['id', 'section']
+      },
+      list_tailwind_tokens: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: expect.arrayContaining(['padding', 'full-config']), description: true },
+          query: { type: 'string', description: true }
+        }
+      }
+    });
+    expect(all.every((t) => t.description)).toBe(true);
+    expect(all.map((t) => [t.annotations.readOnlyHint, t.annotations.openWorldHint])).toEqual([
+      [true, false],
+      [true, false],
+      [false, false],
+      [true, false],
+      [true, false]
+    ]);
   });
 
   it('takes no theme when the catalog has only one', async () => {
@@ -210,6 +275,14 @@ describe('WebMCP tools', () => {
       } finally {
         src.mockRestore();
       }
+    });
+
+    it('waits for a preview that finishes rendering after its load event', async () => {
+      const result = await check(`<div data-zukan-preview><img src=""></div><script>
+        setTimeout(() => document.querySelector('[data-zukan-preview]').setAttribute('data-zukan-ready', ''), 300);
+      </script>`);
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(body(result)).violations).toHaveLength(1);
     });
 
     it('renders the section and returns what axe-core finds', async () => {
@@ -333,6 +406,22 @@ describe('list_tailwind_tokens', () => {
     expect((await run({ category: 'full-config', query: 'font' })).json[0].variables).toEqual({
       '--font-sans': 'Inter'
     });
+  });
+
+  it('returns every token of a category without a query', async () => {
+    expect((await run({ category: 'padding' })).json).toEqual([
+      { file: 'src/app.css', tokens: [{ class: 'p-4', cssVariable: null, value: 'calc(var(--spacing) * 4)' }] },
+      { file: 'docs/app.css', error: 'broken', tokens: [] }
+    ]);
+  });
+
+  it('lists nothing when the catalog has no Tailwind CSS data', async () => {
+    const none = buildTools({
+      fetchCatalog: () => Promise.resolve({ ...catalog, tailwind: null }),
+      page: '/',
+      tailwind: true
+    });
+    expect(JSON.parse(body(await tool(none, 'list_tailwind_tokens').execute({})))).toEqual([]);
   });
 
   it('answers an unknown category with an error result', async () => {
