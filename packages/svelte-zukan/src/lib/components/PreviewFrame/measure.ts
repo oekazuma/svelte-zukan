@@ -55,14 +55,21 @@ export function startMeasure(doc: Document): () => void {
     place(padding, r.left + b[3], r.top + b[0], r.width - b[1] - b[3], r.height - b[0] - b[2], p);
     // Svelte's scoping classes (`svelte-1abc2de`) say nothing about the element
     const classes = [...target.classList].filter((c) => !/^svelte-[a-z0-9]+$/.test(c));
-    const name = target.tagName.toLowerCase() + classes.map((c) => `.${c}`).join('');
-    label.textContent = `${name}  ${Math.round(r.width * 100) / 100} × ${Math.round(r.height * 100) / 100}`;
+    const dims = `${Math.round(r.width * 100) / 100} × ${Math.round(r.height * 100) / 100}`;
+    const write = (n: number) => {
+      const name = [target.tagName.toLowerCase(), ...classes.slice(0, n)].join('.');
+      label.textContent = `${name}${n < classes.length ? '…' : ''}  ${dims}`;
+    };
     if (!layer.isConnected) doc.documentElement.append(layer);
     const view = doc.documentElement;
     // measured at the left edge, where the last element's position does not narrow it; it wraps only when it is wider
     // than the frame
     label.style.left = '0px';
     label.style.maxWidth = `${view.clientWidth}px`;
+    // a label taller than the frame would hide the size at its end, so it leaves out classes from the end until it fits
+    let shown = classes.length;
+    write(shown);
+    while (shown > 0 && label.getBoundingClientRect().height > view.clientHeight) write(--shown);
     const size = label.getBoundingClientRect();
     // below the element when there is no room above it, and over it when there is none below either: a fitted preview
     // ends right below its content

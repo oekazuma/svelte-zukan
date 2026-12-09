@@ -5,9 +5,9 @@ const frame = document.createElement('iframe');
 
 afterEach(() => frame.remove());
 
-/** hovers an element styled with `css` in a frame of 300 × 216, as a preview fitted to a 200px tall element is */
-function hover(css: string, className = '') {
-  frame.style.cssText = 'width:300px;height:216px;border:0';
+/** hovers an element styled with `css` in a frame of 300 × `height`; 216 is a preview fitted to a 200px tall element */
+function hover(css: string, className = '', height = 216) {
+  frame.style.cssText = `width:300px;height:${height}px;border:0`;
   document.body.append(frame);
   const doc = frame.contentDocument!;
   const target = doc.createElement('div');
@@ -47,4 +47,14 @@ it('wraps a size label wider than the frame inside it, above the element', () =>
   expect(label.right).toBeLessThanOrEqual(view.clientWidth);
   expect(label.top).toBeGreaterThanOrEqual(0);
   expect(label.bottom).toBeLessThanOrEqual(100);
+});
+
+it('keeps a label that wraps past the height of a short frame inside it, leaving out classes from the end', () => {
+  const classes = Array.from({ length: 30 }, (_, i) => `class-${i}`).join(' ');
+  const { label, view } = hover('position:absolute;top:10px;left:20px;width:100px;height:20px', classes, 80);
+  expect(label.top).toBeGreaterThanOrEqual(0);
+  expect(label.bottom).toBeLessThanOrEqual(view.clientHeight);
+  const text = view.querySelector('[aria-hidden="true"]')!.lastElementChild!.textContent;
+  expect(text).toMatch(/^div\.class-0\..+… {2}100 × 20$/);
+  expect(text).not.toContain('class-29');
 });
