@@ -581,7 +581,7 @@ describe('extractSections', () => {
     expect(extractSections(expression, FILE)[0].code).toBe(`<p class="a {cond\n  ? 'x'\n  : 'y'} b">z</p>`);
   });
 
-  it('gives the same code for CRLF line endings', () => {
+  it('gives the same code for CRLF and lone CR line endings', () => {
     const lf = `<script>
   import { Section } from 'svelte-zukan';
   const f = (x) => {
@@ -594,6 +594,7 @@ describe('extractSections', () => {
   <p>two</p>
 </Section>`;
     expect(extractSections(lf.replace(/\n/g, '\r\n'), FILE)).toEqual(extractSections(lf, FILE));
+    expect(extractSections(lf.replace(/\n/g, '\r'), FILE)).toEqual(extractSections(lf, FILE));
   });
 
   it('gives a multi-line title of a CRLF file with LF line endings', () => {
@@ -613,6 +614,10 @@ describe('extractSections', () => {
   it('gives the same code for a file that starts with two byte order marks', () => {
     const source = '<script>\n  const a = 1;\n</script>\n\n<Section title="A">\n  <b>{a}</b>\n</Section>';
     expect(extractSections('\uFEFF\uFEFF' + source, FILE)).toEqual(extractSections(source, FILE));
+  });
+
+  it('keeps a byte order mark that is not at the start', () => {
+    expect(extractSections('<Section title="A"><b>\uFEFF</b></Section>', FILE)[0].code).toBe('<b>\uFEFF</b>');
   });
 
   it('includes TypeScript types the section uses', () => {
