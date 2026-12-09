@@ -49,8 +49,6 @@
    * end of the page can not reach the top third, where the observer would mark the one above it
    */
   let pinned = false;
-  /** the reader ended a pin: their scroll marks the heading in the top third, which the observer may never report */
-  let released = false;
   function track(node: HTMLElement, title: string) {
     headings.set(title, node);
     const observer = new IntersectionObserver(
@@ -81,7 +79,6 @@
   $effect(() => () => follow.disconnect());
   // marked on the scroll rather than here: a key or a click that does not scroll must not move the mark off the pin
   function unpin() {
-    if (pinned) released = true;
     pinned = false;
     follow.disconnect();
   }
@@ -92,11 +89,13 @@
       expandedTitle = null;
     }
   });
+  // the observer misses a heading that one frame carries from below the top third to above the window, as dragging
+  // the scrollbar or a find in the page does, and one that a pin never let it report; and it marks only a heading
+  // that enters the top third, so it never clears the mark once every heading is below it again
   function onscroll() {
-    if (!released || pinned) return;
-    released = false;
+    if (pinned) return;
     const last = [...headings].findLast(([, h]) => h.getBoundingClientRect().top <= innerHeight * 0.34);
-    if (last) active = last[0];
+    active = last?.[0] ?? null;
   }
 
   let expandedTitle = $state<string | null>(null);

@@ -102,7 +102,7 @@ describe('WebMCP tools', () => {
     expect(tools.map((t) => t.annotations.readOnlyHint)).toEqual([true, true, false]);
   });
 
-  it('takes no theme when the catalog has only one', () => {
+  it('takes no theme when the catalog has only one', async () => {
     const fixed = buildTools({
       fetchCatalog: () => Promise.resolve(catalog),
       page: '/',
@@ -112,6 +112,9 @@ describe('WebMCP tools', () => {
     for (const name of ['open_component', 'check_accessibility'])
       expect(Object.keys(tool(fixed, name).inputSchema.properties)).not.toContain('theme');
     expect(tool(fixed, 'open_component').description).not.toContain('theme');
+    // nor one a call names anyway
+    await tool(fixed, 'open_component').execute({ id: 'ui/Button', theme: 'dark' });
+    expect(location.hash).toBe('#/ui/Button');
   });
 
   it('refuses a section the component does not have, before rendering anything', async () => {
@@ -148,7 +151,11 @@ describe('WebMCP tools', () => {
 
   describe('check_accessibility', () => {
     // a blob: page is same-origin, so the tool can reach into it as it does into a preview
-    const check = async (preview: string, input: Record<string, unknown> = {}) => {
+    const check = async (
+      preview: string,
+      input: Record<string, unknown> = {},
+      more: Partial<Parameters<typeof buildTools>[0]> = {}
+    ) => {
       const page = URL.createObjectURL(new Blob([preview], { type: 'text/html' }));
       const withAxe = buildTools({
         fetchCatalog: () => Promise.resolve(catalog),
@@ -159,7 +166,8 @@ describe('WebMCP tools', () => {
             help: 'Images must have alternative text', helpUrl: 'https://example.com/image-alt',
             nodes: [{ target: ['img'] }] }], incomplete: [{ id: 'color-contrast', impact: 'serious',
             help: 'Elements must meet minimum color contrast ratio thresholds',
-            helpUrl: 'https://example.com/color-contrast', nodes: [{ target: ['p'] }] }] }) };`)
+            helpUrl: 'https://example.com/color-contrast', nodes: [{ target: ['p'] }] }] }) };`),
+        ...more
       });
       try {
         return await tool(withAxe, 'check_accessibility').execute({ id: 'ui/Button', section: 'Primary', ...input });
@@ -188,6 +196,17 @@ describe('WebMCP tools', () => {
           await check('<div data-zukan-preview data-zukan-ready><p>ok</p></div>', { theme });
           expect((src.mock.contexts.at(-1) as HTMLIFrameElement).style.colorScheme).toBe(theme ?? 'dark');
         }
+      } finally {
+        src.mockRestore();
+      }
+    });
+
+    it("keeps to the catalog's only theme when a call names another", async () => {
+      const src = vi.spyOn(HTMLIFrameElement.prototype, 'src', 'set');
+      try {
+        await check('<div data-zukan-preview data-zukan-ready><p>ok</p></div>', { theme: 'light' }, { themes: false });
+        expect(src.mock.calls.at(-1)![0]).toMatch(/&theme=dark$/);
+        expect((src.mock.contexts.at(-1) as HTMLIFrameElement).style.colorScheme).toBe('dark');
       } finally {
         src.mockRestore();
       }

@@ -234,6 +234,29 @@ describe('PreviewFrame resizing', () => {
     await expect.poll(() => iframe.style.height).toBe('300px');
   });
 
+  it('grows again when the content matches the frame a second time', async () => {
+    const screen = await render(PreviewFrame, { props });
+    const iframe = screen.container.querySelector('iframe')!;
+    await expect.poll(() => iframe.contentDocument?.readyState).toBe('complete');
+    const doc = iframe.contentDocument!;
+    const target = doc.createElement('div');
+    target.setAttribute('data-zukan-preview', '');
+    // a height no other test leaves for this preview: one that the content matches would be taken for a page that
+    // follows the frame
+    target.style.height = '200px';
+    doc.body.append(target);
+    // the body's margins below the content
+    await expect.poll(() => iframe.style.height).toBe('216px');
+    for (const [content, frame] of [
+      [216, '232px'],
+      [200, '216px'],
+      [216, '232px']
+    ]) {
+      target.style.height = `${content}px`;
+      await expect.poll(() => iframe.style.height).toBe(frame);
+    }
+  });
+
   it('starts again at the height last measured for the same preview', async () => {
     const shown = props;
     const first = await render(PreviewFrame, { props: shown });
@@ -1159,6 +1182,31 @@ describe('PreviewFrame resizing', () => {
     await expect.poll(() => doc.documentElement.textContent).not.toContain('100 × 50');
   });
 
+  it('shows the size label of an element at the top of a fitted preview inside the frame', async () => {
+    const screen = await render(PreviewFrame, { props });
+    const iframe = screen.container.querySelector('iframe')!;
+    await expect.poll(() => iframe.contentDocument?.readyState).toBe('complete');
+    const doc = iframe.contentDocument!;
+    const root = doc.createElement('div');
+    root.setAttribute('data-zukan-preview', '');
+    root.innerHTML = '<div class="card" style="height:100px"></div>';
+    doc.body.append(root);
+    // the frame ends right below the card: the body's margins and nothing more
+    await expect.poll(() => iframe.style.height).toBe('116px');
+    await screen.getByRole('button', { name: 'Measure elements on hover' }).click();
+    const card = doc.querySelector('.card')!;
+    await expect
+      .poll(
+        () => (card.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })), doc.documentElement.textContent)
+      )
+      .toContain('div.card');
+    const label = [...doc.documentElement.querySelectorAll('[aria-hidden="true"] > div')]
+      .at(-1)!
+      .getBoundingClientRect();
+    expect(label.top).toBeGreaterThanOrEqual(0);
+    expect(label.bottom).toBeLessThanOrEqual(doc.documentElement.clientHeight);
+  });
+
   it('labels come from props', async () => {
     const screen = await render(PreviewFrame, {
       props: {
@@ -1306,6 +1354,28 @@ describe('PreviewFrame tools', () => {
     await userEvent.keyboard('{Escape}');
     await expect.poll(() => preview.classList.contains('expanded')).toBe(false);
     await expect.element(screen.getByRole('button', { name: 'Expand' })).toHaveFocus();
+  });
+
+  // as in Firefox before 125, where `matches` throws on the unknown `:popover-open`
+  it('leaves the expanded view with Escape in a browser without popovers', async () => {
+    const showPopover = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover')!;
+    const matches = Element.prototype.matches;
+    delete (HTMLElement.prototype as Partial<HTMLElement>).showPopover;
+    Element.prototype.matches = function (this: Element, selector: string) {
+      if (selector.includes(':popover-open'))
+        throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
+      return matches.call(this, selector);
+    } as Element['matches'];
+    try {
+      const screen = await render(PreviewFrame, { props });
+      const preview = screen.container.querySelector('.preview')!;
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await userEvent.keyboard('{Escape}');
+      await expect.poll(() => preview.classList.contains('expanded')).toBe(false);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', showPopover);
+      Element.prototype.matches = matches;
+    }
   });
 
   it('Escape in the width field cancels the edit and stays in the expanded view', async () => {
