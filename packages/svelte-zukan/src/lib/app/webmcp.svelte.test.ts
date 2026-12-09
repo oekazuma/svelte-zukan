@@ -491,6 +491,94 @@ describe('the tools on the catalog page', () => {
   });
 });
 
+describe('what the catalog page registers', () => {
+  const entry = {
+    group: 'ui',
+    name: 'Button',
+    dir: '',
+    path: 'ui/Button',
+    load: () => Promise.resolve({ default: Catalog }),
+    meta: () =>
+      Promise.resolve<{ default: ZukanMeta }>({ default: { sections: [{ title: 'Primary', code: '' }], doc: null } })
+  };
+  const provideContext = vi.fn();
+
+  async function mount(hash: string, more: Record<string, unknown> = {}) {
+    provideContext.mockClear();
+    Object.defineProperty(navigator, 'modelContext', { value: { provideContext }, configurable: true });
+    location.hash = hash;
+    const props = { catalog: [entry], logo: null, wrapper: null, title: 'zukan', locale: 'en' as const, searched: [] };
+    return render(App, { props: { ...props, ...more } });
+  }
+  async function registered() {
+    await expect.poll(() => provideContext.mock.calls.length).toBe(1);
+    return provideContext.mock.calls[0][0].tools as WebMcpTool[];
+  }
+  const names = (tools: WebMcpTool[]) => tools.map((t) => t.name);
+
+  afterEach(() => {
+    delete (navigator as { modelContext?: unknown }).modelContext;
+  });
+
+  it('reads catalog.json next to the page, and lists no Tailwind CSS tokens without Tailwind CSS data', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json(catalog)));
+    try {
+      await mount('#/ui/Button');
+      const tools = await registered();
+      expect(names(tools)).not.toContain('list_tailwind_tokens');
+      await tool(tools, 'list_components').execute({});
+      expect(String(fetch.mock.calls[0][0])).toBe(new URL('catalog.json', location.href.split('#')[0]).href);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it('lists the Tailwind CSS tokens with Tailwind CSS data', async () => {
+    const load = () => new Promise<never>(() => {});
+    await mount('', { tailwind: [{ id: 'app', file: 'src/app.css', error: null, load }] });
+    expect(names(await registered())).toContain('list_tailwind_tokens');
+  });
+
+  it('takes a theme unless the theme option fixes it', async () => {
+    const screen = await mount('');
+    expect(tool(await registered(), 'open_component').inputSchema.properties).toHaveProperty('theme');
+    await screen.unmount();
+    await mount('', { fixedTheme: 'dark' });
+    expect(tool(await registered(), 'open_component').inputSchema.properties).not.toHaveProperty('theme');
+  });
+
+  it('checks accessibility in the theme the catalog shows now', async () => {
+    localStorage.setItem('svelte-zukan:theme', 'dark');
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json(catalog)));
+    // a settled preview in place of the catalog page, which is this test page
+    const src = vi.spyOn(HTMLIFrameElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLIFrameElement
+    ) {
+      this.srcdoc = '<div data-zukan-preview data-zukan-ready></div>';
+    });
+    try {
+      const axe = () => scriptUrl('window.axe = { run: async () => ({ violations: [], incomplete: [] }) };');
+      const screen = await mount('', { axe });
+      const tools = await registered();
+      await screen.getByRole('button', { name: 'Dark mode' }).click();
+      await tool(tools, 'check_accessibility').execute({ id: 'ui/Button', section: 'Primary' });
+      expect((src.mock.contexts.at(-1) as HTMLIFrameElement).style.colorScheme).toBe('light');
+    } finally {
+      src.mockRestore();
+      fetch.mockRestore();
+      localStorage.removeItem('svelte-zukan:theme');
+    }
+  });
+
+  it('registers nothing in a preview', async () => {
+    const screen = await mount('#/preview/ui/Button?section=One');
+    await expect.element(screen.getByText('one')).toBeInTheDocument();
+    // the tools load in a dynamic import
+    await new Promise((r) => setTimeout(r, 200));
+    expect(provideContext).not.toHaveBeenCalled();
+  });
+});
+
 describe('registerTools', () => {
   const tools = buildTools({ fetchCatalog: () => Promise.resolve(catalog), page: '/' });
 
