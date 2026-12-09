@@ -50,12 +50,13 @@
     const state = history.state as Record<string, unknown> | null;
     return typeof state?.[KEY] === 'string' ? (state[KEY] as string) : null;
   };
-  function remember(route: string) {
+  function remember(route: string, url?: string) {
     const state = typeof history.state === 'object' && history.state ? history.state : {};
     try {
-      history.replaceState({ ...state, [KEY]: route }, '');
+      history.replaceState({ ...state, [KEY]: route }, '', url);
     } catch {
-      // Safari throws past about 100 calls in 10 seconds; Back to this entry then scrolls to the top
+      // Safari throws past about 100 calls in 10 seconds; Back to this entry then scrolls to the top, and a new URL
+      // lags behind the page
     }
   }
 
@@ -179,12 +180,7 @@
     if (route.view !== 'tailwind') return;
     hash = formatTailwindHash(route.source ?? undefined, route.category ?? undefined, query);
     // remembered, as a route an ignored hash left would win on reload, and Back onto the entry is told by it
-    const state = typeof history.state === 'object' && history.state ? history.state : {};
-    try {
-      history.replaceState({ ...state, [KEY]: hash }, '', hash);
-    } catch {
-      // Safari throws past about 100 calls in 10 seconds; the page shows the filter already, only the URL lags
-    }
+    remember(hash, hash);
   }
 
   // a hidden element keeps the focus until the next rendering (the sidebar's panel folds on a new route)

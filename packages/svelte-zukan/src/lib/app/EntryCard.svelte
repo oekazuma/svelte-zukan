@@ -10,9 +10,9 @@
   const THUMB_HEIGHT = 150;
   /** tall enough to cover the card at the smallest scale `fitThumb` gives */
   const LAYOUT_HEIGHT = 500;
-  /** a thumbnail is a picture of the first example: it never scrolls */
   /** elements that draw their own content, whatever their background */
   const DRAWN = ['img', 'svg', 'video', 'canvas', 'iframe', 'input', 'select', 'textarea', 'progress', 'meter'];
+  /** a thumbnail is a picture of the first example: it never scrolls */
   const THUMB_CSS = 'html,body{overflow:hidden !important}[data-zukan-preview]{box-sizing:border-box;padding:24px}';
 
   let { entry, theme }: { entry: Entry; theme: Theme } = $props();
