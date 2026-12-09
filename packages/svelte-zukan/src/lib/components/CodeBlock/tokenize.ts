@@ -65,9 +65,7 @@ export function highlight(code: string): { text: string; kind: Kind | null }[] {
       if (plain < i) parts.push({ text: code.slice(plain, i), kind: null });
       parts.push({ text: code.slice(i, end), kind: rule[1] });
       i = plain = end;
-    }
-    // skip a whole word, so that keywords are only found at word starts
-    else i = /\w/.test(code[i]) ? code.slice(i).match(/^\w+/)![0].length + i : i + 1;
+    } else i++;
   }
   if (plain < code.length) parts.push({ text: code.slice(plain), kind: null });
   return parts;
