@@ -692,6 +692,104 @@ describe('PreviewFrame resizing', () => {
         await screen.unmount();
       }
     });
+
+    it.for([
+      ['as tall as the window', '<div id="box"></div>', 'innerHeight'],
+      ['in a padded box', '<div style="padding:4px"><div id="box"></div></div>', 'innerHeight'],
+      ['taller than the window', '<div id="box"></div>', 'innerHeight + 40']
+    ])('content sized by a script %s does not grow on width presets', async ([, html, height]) => {
+      const { screen, iframe } = await frameOf(
+        `${html}<script>
+          const fit = () => (document.getElementById('box').style.height = ${height} + 'px');
+          addEventListener('resize', fit);
+          fit();
+        </script>`
+      );
+      const first = await settled(iframe);
+      for (const name of ['Tablet (768px)', 'Mobile (375px)', 'Full width']) {
+        await screen.getByRole('button', { name, exact: true }).click();
+        expect(await settled(iframe), name).toBe(first);
+      }
+    });
+
+    it('keeps its height when content sized to the viewport changes while expanded', async () => {
+      // a page under the app's own header, which is not in the preview
+      const { screen, iframe } = await frameOf('<main id="main" style="min-height:calc(100vh - 64px)"></main>');
+      const height = await settled(iframe);
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThan(height + 100);
+      const doc = iframe.contentDocument!;
+      const toast = doc.createElement('p');
+      toast.textContent = 'Saved';
+      doc.getElementById('main')!.after(toast);
+      await settled(iframe);
+      toast.remove();
+      await settled(iframe);
+      await screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).click();
+      expect(await settled(iframe)).toBe(height);
+    });
+
+    it('takes the height of content that changed while expanded once it leaves', async () => {
+      const { screen, iframe } = await frameOf('<div id="box" style="height:300px"></div>');
+      expect(await settled(iframe)).toBe(316);
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThan(416);
+      iframe.contentDocument!.getElementById('box')!.style.height = '500px';
+      await settled(iframe);
+      await screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).click();
+      expect(await settled(iframe)).toBe(516);
+    });
+
+    it('takes the height of content that changed while expanded once it leaves, at the same width', async () => {
+      const { screen, iframe } = await frameOf('<div id="box" style="height:300px"></div>');
+      expect(await settled(iframe)).toBe(316);
+      const doc = iframe.contentDocument!;
+      const inner = () => doc.documentElement.clientWidth;
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThan(416);
+      const expandedWidth = inner();
+      await screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).click();
+      await settled(iframe);
+      // no resize of the content tells the preview to measure it on leaving
+      screen.container.style.width = `${screen.container.clientWidth + expandedWidth - inner()}px`;
+      await expect.poll(inner).toBe(expandedWidth);
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThan(416);
+      expect(inner()).toBe(expandedWidth);
+      doc.getElementById('box')!.style.height = '500px';
+      await settled(iframe);
+      await screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).click();
+      expect(await settled(iframe)).toBe(516);
+    });
+
+    it('shows content that comes in while the preview is expanded', async () => {
+      const page = new Blob(['<!doctype html><body style="margin:8px">'], { type: 'text/html' });
+      const screen = await render(PreviewFrame, { props: { ...props, src: URL.createObjectURL(page) } });
+      const iframe = screen.container.querySelector('iframe')!;
+      await expect.poll(() => iframe.contentDocument?.readyState).toBe('complete');
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      const doc = iframe.contentDocument!;
+      const target = doc.createElement('div');
+      target.setAttribute('data-zukan-preview', '');
+      target.style.height = '40px';
+      doc.body.append(target);
+      await expect.poll(() => screen.container.querySelector('.frame')!.getAttribute('aria-busy')).toBe('false');
+    });
+
+    it('grows past the expanded stage for content taller than it, and comes back to it', async () => {
+      const { screen, iframe } = await frameOf('<div id="box" style="height:300px"></div>');
+      await settled(iframe);
+      await screen.getByRole('button', { name: 'Expand' }).click();
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThan(416);
+      const stage = iframe.getBoundingClientRect().height;
+      const box = iframe.contentDocument!.getElementById('box')!;
+      box.style.height = `${stage + 200}px`;
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBe(stage + 216);
+      box.style.height = '100px';
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBe(stage);
+      await screen.getByRole('button', { name: 'Exit expanded view (Esc)' }).click();
+      expect(await settled(iframe)).toBe(116);
+    });
   });
 
   it('gives the focus back to the expand button when the backdrop collapses the preview', async () => {
