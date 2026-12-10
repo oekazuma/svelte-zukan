@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { flushSync, untrack } from 'svelte';
   import type { Messages } from '../../app/i18n.js';
   import A11yPanel from './A11yPanel.svelte';
   import { forwardEvents, typesText } from './forward.js';
@@ -143,6 +143,7 @@
 
   let observer: ResizeObserver | undefined;
   let settling: MutationObserver | undefined;
+  let remeasure: (() => void) | undefined;
   let doc = $state.raw<Document>();
 
   // a stage narrower than MIN_WIDTH lowers the minimum, so aria-valuenow never goes below aria-valuemin
@@ -193,10 +194,8 @@
     observer?.disconnect();
     settling?.disconnect();
     let target: Element | null = null;
-    /** the viewport height the content last matched */
-    let tiedTo = -1;
-    /** the content's bottom and the viewport height at the previous measurement */
-    let last = { bottom: 0, viewport: 0 };
+    /** the content's bottom, the height it needs and the viewport height at the previous measurement */
+    let last = { bottom: 0, needs: 0, viewport: 0 };
     const read = (found: Element) => {
       const win = doc.defaultView!;
       const body = win.getComputedStyle(doc.body);
@@ -258,21 +257,22 @@
       // never grows, so the page's own signal ends its skeleton
       if (!found.hasAttribute('data-zukan-ready') && !found.getBoundingClientRect().height) return;
       const { bottom, viewport, needs } = read(found);
-      const own = found.getBoundingClientRect().height;
-      const tied = Math.abs(own - viewport) < 1;
       const grown = bottom - last.bottom;
       const resized = viewport - last.viewport;
-      last = { bottom, viewport };
+      // content that follows the viewport is left shorter or taller than its frame by the check below; measured again
+      // with nothing changed, it would move the frame by the difference each time. Kept from then on, `last` adds up
+      // changes smaller than a pixel until they reach the next whole one
+      if (ready && Math.abs(resized) < 1 && Math.ceil(needs) === Math.ceil(last.needs)) return;
+      last = { bottom, needs, viewport };
       // a script that sizes content from the window's height does so after the resize, too late for `fit` to see
       if (ready && Math.abs(resized) >= 1 && Math.abs(grown - resized) < 2) return;
-      // a page that fills the viewport has nothing new to measure when the viewport has not changed since, or when the
-      // frame is stretched to the expanded stage: measuring it would grow the frame by the body's margins each time
-      if (tied && ready && (expanded || Math.abs(tiedTo - viewport) < 1)) return;
-      const follows = tied && tiedTo !== -1 && Math.abs(tiedTo - viewport) >= 1;
-      // forgotten once the content stops matching, or content that matches the frame again would be taken for one
-      // that fills it
-      tiedTo = tied ? viewport : -1;
-      const next = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, follows ? own : Math.ceil(needs)));
+      const next = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(needs)));
+      // stretched to the expanded stage, the frame shows more than the content needs, and content sized to the viewport
+      // takes the stage's height, which it would keep after leaving; what fits in the stage is measured on leaving
+      if (expanded && next >= height && next <= iframe!.offsetHeight) {
+        ready = true;
+        return;
+      }
       // resizing the frame inside the callback would resize what is observed in the same frame (a "ResizeObserver loop")
       requestAnimationFrame(() => {
         const fitted = fit(found, next);
@@ -282,11 +282,17 @@
         if (!expanded) heights.set(src, fitted);
       });
     };
+    // after the frame's next rendering, where a script that sizes content from the window's height has followed it
+    remeasure = () => doc.defaultView?.requestAnimationFrame(measure);
     observer = new doc.defaultView!.ResizeObserver(measure);
     observer.observe(doc.body);
     settling = new doc.defaultView!.MutationObserver(measure);
     settling.observe(doc.body, { subtree: true, attributeFilter: ['data-zukan-ready'] });
   }
+
+  $effect(() => {
+    if (!expanded) untrack(() => remeasure?.());
+  });
 
   // the preview page has no catalog CSS; `color-scheme` also switches `light-dark()` and form controls in it
   $effect(() => {
