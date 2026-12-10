@@ -37,7 +37,7 @@
 
   type Meta = Pick<SearchItem, 'sections' | 'doc' | 'props'>;
   // loaded on the first open only, so the catalog page does not import every metadata module up front
-  let metas = $state.raw<Map<string, Meta>>();
+  let metas = $state.raw<Map<string, Meta | null>>();
   let sources = $state.raw<TailwindSource[]>();
   let loading = false;
 
@@ -66,7 +66,7 @@
         }
       })
     ).then((pairs) => {
-      metas = new Map(pairs.filter((p): p is [string, Meta] => p[1] !== null));
+      metas = new Map(pairs);
       selectFirst();
     });
     // an entry that fails to load shows its error on its own page

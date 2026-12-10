@@ -8,17 +8,17 @@
   let {
     entries,
     searched,
-    uncataloged = [],
-    listError = null,
-    tailwind = [],
+    uncataloged,
+    listError,
+    tailwind,
     theme,
     t
   }: {
     entries: Entry[];
     searched: { group: string; dirs: string[] }[];
-    uncataloged?: { group: string; file: string }[];
-    listError?: string | null;
-    tailwind?: TailwindListItem[];
+    uncataloged: { group: string; file: string }[];
+    listError: string | null;
+    tailwind: TailwindListItem[];
     theme: Theme;
     t: Messages;
   } = $props();
