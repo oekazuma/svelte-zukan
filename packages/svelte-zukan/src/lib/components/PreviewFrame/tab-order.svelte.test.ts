@@ -35,3 +35,16 @@ it('stops once in a radio group: at its checked radio, or else at its first', ()
       <input id="e" type="radio" />`)
   ).toEqual(['b', 'c', 'e']);
 });
+
+it('makes no group of other inputs that share a name, nor of radios with the same name in another form', () => {
+  expect(
+    order(`<input id="a" type="checkbox" name="t" /><input id="b" type="checkbox" name="t" checked />
+      <form><input id="c" type="radio" name="x" /></form><form><input id="d" type="radio" name="x" /></form>`)
+  ).toEqual(['a', 'b', 'c', 'd']);
+});
+
+it('leaves a radio the Tab key skips out of its group', () => {
+  expect(order(`<input id="a" type="radio" name="x" tabindex="-1" /><input id="b" type="radio" name="x" />`)).toEqual([
+    'b'
+  ]);
+});

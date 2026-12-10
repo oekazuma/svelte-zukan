@@ -1415,6 +1415,7 @@ describe('PreviewFrame toolbar', () => {
     await screen.rerender({ theme: 'light' });
     await expect.poll(() => iframe.contentDocument!.documentElement.style.colorScheme).toBe('light');
     expect(iframe.style.colorScheme).toBe('light');
+    await expect.poll(() => iframe.contentDocument!.documentElement.style.backgroundColor).toBe('rgb(255, 255, 255)');
   });
 
   it('fills the preview page with its own body color, so a page taller than its content is one color', async () => {
