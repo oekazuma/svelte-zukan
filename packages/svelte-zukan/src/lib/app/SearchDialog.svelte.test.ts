@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
@@ -154,6 +155,103 @@ describe('the search dialog', () => {
       await expect.poll(() => results.querySelector('[aria-selected="true"]')?.id.endsWith('-0')).toBe(true);
       expect(selectedInView(results)).toBe(true);
     });
+  });
+
+  it('↑ wraps to the last result and ↓ back to the first, leaving the caret where it is', async () => {
+    const { props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    const input = screen.getByRole('combobox');
+    await input.fill('card');
+    await expect.element(screen.getByRole('option', { name: /Grid of cards/ })).toBeInTheDocument();
+    const options = screen.getByRole('option').elements();
+    const selected = () => document.querySelector('[role="option"][aria-selected="true"]');
+    expect(selected()).toBe(options[0]);
+    await userEvent.keyboard('{ArrowUp}');
+    expect(selected()).toBe(options.at(-1));
+    expect((input.element() as HTMLInputElement).selectionStart).toBe(4);
+    await userEvent.keyboard('{ArrowDown}');
+    expect(selected()).toBe(options[0]);
+    expect((input.element() as HTMLInputElement).selectionStart).toBe(4);
+  });
+
+  it('leaves Enter to an input method while it composes', async () => {
+    const { props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    const input = screen.getByRole('combobox');
+    await input.fill('card');
+    await expect.element(screen.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+    const e = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+    input.element().dispatchEvent(e);
+    await tick();
+    expect(e.defaultPrevented).toBe(false);
+    expect(isOpen()).toBe(true);
+    expect(location.hash).toBe('#/ui/Card');
+  });
+
+  it('⌘K (Ctrl K) inside it goes back to the input with the query selected', async () => {
+    const { props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    const input = screen.getByRole('combobox');
+    await input.fill('card');
+    await userEvent.keyboard('{Tab}');
+    await expect.element(input).not.toHaveFocus();
+    await openSearch();
+    await expect.element(input).toHaveFocus();
+    const el = input.element() as HTMLInputElement;
+    expect([el.selectionStart, el.selectionEnd]).toEqual([0, 4]);
+  });
+
+  it('opened again, selects the query it kept', async () => {
+    const { props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('card');
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(isOpen).toBe(false);
+    await openSearch();
+    await expect.poll(isOpen).toBe(true);
+    const el = screen.getByRole('combobox').element() as HTMLInputElement;
+    expect([el.selectionStart, el.selectionEnd]).toEqual([0, 4]);
+  });
+
+  it('loads the metadata once, however often it opens', async () => {
+    const { catalog, props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('dismiss');
+    await expect.element(screen.getByRole('option', { name: /Dismissible/ })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(isOpen).toBe(false);
+    await openSearch();
+    await expect.poll(isOpen).toBe(true);
+    for (const e of catalog.slice(1)) expect(e.meta).toHaveBeenCalledOnce();
+  });
+
+  it('selects the first result again once the metadata is in', async () => {
+    const { catalog, props } = setup();
+    let resolve!: (m: { default: ZukanMeta }) => void;
+    catalog[1].meta = vi.fn(() => new Promise((r) => (resolve = r)));
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('a');
+    // the names alone: Card and Gallery
+    await expect.poll(() => screen.getByRole('option').elements().length).toBe(2);
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(screen.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+    resolve({ default: { sections: [{ title: 'Grid of cards', code: '' }], doc: null } });
+    await expect.element(screen.getByRole('option', { name: /Grid of cards/ })).toBeInTheDocument();
+    await expect.element(screen.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('finds no description in an entry without a doc', async () => {
+    const { props } = setup();
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('null');
+    await expect.element(screen.getByRole('dialog').getByRole('status')).toHaveTextContent('No matches');
   });
 
   it('finds a section, a phrase in the description and a prop', async () => {
@@ -571,6 +669,63 @@ describe('Tailwind CSS in the search dialog', () => {
       .toEqual(['bg-brand-500 Background Color']);
   });
 
+  it('selects the first result again once the Tailwind CSS entries are in', async () => {
+    const { tailwind, props } = setupTailwind();
+    let resolve!: (m: { default: TailwindSource }) => void;
+    tailwind[0].load = () => new Promise((r) => (resolve = r));
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('card');
+    await expect.element(screen.getByRole('option', { name: /Grid of cards/ })).toBeInTheDocument();
+    await userEvent.keyboard('{ArrowDown}');
+    await expect.element(screen.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+    const [colors, ...rest] = tailwindSource.categories;
+    const card = { class: 'bg-card', cssVariable: '--color-card', value: '#eee' };
+    resolve({ default: { ...tailwindSource, categories: [{ ...colors, tokens: [...colors.tokens, card] }, ...rest] } });
+    await expect.element(screen.getByRole('option', { name: /bg-card/ })).toBeInTheDocument();
+    await expect.element(screen.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the Tailwind CSS filter says No matches once the Tailwind CSS entries are in, without the components', async () => {
+    const { catalog, tailwind, props } = setupTailwind();
+    catalog[0].meta = vi.fn(() => new Promise<never>(() => {}));
+    let resolve!: (m: { default: TailwindSource }) => void;
+    tailwind[0].load = () => new Promise((r) => (resolve = r));
+    const screen = await render(App, { props });
+    await openSearch();
+    const dialog = screen.getByRole('dialog');
+    await dialog.getByRole('group', { name: 'Groups' }).getByRole('button', { name: 'Tailwind CSS' }).click();
+    await screen.getByRole('combobox').fill('nothing-matches');
+    await tick();
+    await expect.element(dialog.getByRole('status')).toHaveTextContent('');
+    resolve({ default: tailwindSource });
+    await expect.element(dialog.getByRole('status')).toHaveTextContent('No matches');
+  });
+
+  it('leaves out an entry whose data has an error', async () => {
+    const { props } = setupTailwind();
+    const failed: TailwindListItem = {
+      id: 'app',
+      file: 'src/app.css',
+      error: null,
+      load: () => Promise.resolve({ default: { ...tailwindSource, error: 'could not compile' } })
+    };
+    const screen = await render(App, { props: { ...props, tailwind: [failed] } });
+    await openSearch();
+    await screen.getByRole('combobox').fill('bg-brand');
+    await expect.element(screen.getByRole('dialog').getByRole('status')).toHaveTextContent('No matches');
+  });
+
+  it('opens a variable of Full config in Full config', async () => {
+    const { props } = setupTailwind();
+    const screen = await render(App, { props });
+    await openSearch();
+    await screen.getByRole('combobox').fill('--text-lg');
+    const option = screen.getByRole('option', { name: /--text-lg.*Full config/ });
+    await option.click();
+    await expect.poll(() => location.hash).toBe('#/tailwind?source=app&category=full-config&q=--text-lg');
+  });
+
   it('has no Tailwind CSS group or filter without Tailwind data', async () => {
     const { props } = setup();
     const screen = await render(App, { props: { ...props, tailwind: [] } });
@@ -579,6 +734,13 @@ describe('Tailwind CSS in the search dialog', () => {
     await expect.element(screen.getByRole('group', { name: 'Components' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Tailwind CSS' }).query()).toBeNull();
     expect(screen.getByRole('button', { name: 'Tailwind CSS' }).query()).toBeNull();
+    expect(
+      screen
+        .getByRole('group', { name: 'Groups' })
+        .getByRole('button')
+        .elements()
+        .map((b) => b.textContent!.trim())
+    ).toEqual(['All', 'ui', 'examples']);
     await expect
       .element(screen.getByRole('combobox'))
       .toHaveAttribute('placeholder', 'Names, sections, props and descriptions');

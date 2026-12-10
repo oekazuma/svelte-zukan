@@ -68,6 +68,26 @@ describe('App', () => {
     expect(screen.container.querySelector('nav')).toBeNull();
   });
 
+  it('a preview without a section renders every section', async () => {
+    const { props } = setup('#/preview/ui/Card');
+    const screen = await render(App, { props });
+    await expect.element(screen.getByText('one')).toBeInTheDocument();
+    await expect.element(screen.getByText('two')).toBeInTheDocument();
+  });
+
+  it('a preview is marked as settled only once its component is in', async () => {
+    const { props } = setup('#/preview/ui/Card?section=Two');
+    let resolve!: (mod: { default: typeof Catalog }) => void;
+    props.catalog[0].load = () => new Promise((r) => (resolve = r));
+    const screen = await render(App, { props });
+    const preview = screen.container.querySelector('[data-zukan-preview]')!;
+    await tick();
+    expect(preview.hasAttribute('data-zukan-ready')).toBe(false);
+    resolve({ default: Catalog });
+    await expect.element(screen.getByText('two')).toBeInTheDocument();
+    await expect.poll(() => preview.hasAttribute('data-zukan-ready')).toBe(true);
+  });
+
   it('a preview shows a component that throws while rendering as an error, and marks the page as settled', async () => {
     const { props } = setup('#/preview/ui/Card?section=Two');
     const throws = () => {
@@ -845,6 +865,71 @@ describe('App', () => {
     expect(folder.parentElement!.hasAttribute('open')).toBe(true);
     await userEvent.keyboard('{Home}');
     expect(document.activeElement).toBe(card);
+  });
+
+  describe('the component tree', () => {
+    async function tree() {
+      const { props } = setup('#/ui/Card');
+      props.catalog.push(
+        { group: 'ui', name: 'Button', dir: 'forms', path: 'ui/forms/Button', load, meta },
+        { group: 'ui', name: 'Tabs', dir: '', path: 'ui/Tabs', load, meta }
+      );
+      const screen = await render(App, { props });
+      const nav = screen.getByRole('navigation', { name: 'Components' });
+      const link = (name: string) => nav.getByRole('link', { name, exact: true }).element() as HTMLElement;
+      const folder = nav.getByText('forms').element().closest('summary')!;
+      return { card: link('Card'), folder, button: link('Button'), tabs: link('Tabs') };
+    }
+    const press = (on: Element, key: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+      on.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+
+    it('↑ and End move too, past the entries of a closed folder', async () => {
+      const { card, folder, button, tabs } = await tree();
+      tabs.focus();
+      await userEvent.keyboard('{ArrowUp}');
+      expect(document.activeElement).toBe(button);
+      card.focus();
+      await userEvent.keyboard('{End}');
+      expect(document.activeElement).toBe(tabs);
+      (folder.parentElement as HTMLDetailsElement).open = false;
+      folder.focus();
+      await userEvent.keyboard('{ArrowDown}');
+      expect(document.activeElement).toBe(tabs);
+      await userEvent.keyboard('{ArrowUp}');
+      expect(document.activeElement).toBe(folder);
+    });
+
+    it('→ on an open folder moves to its first entry', async () => {
+      const { folder, button } = await tree();
+      folder.focus();
+      await userEvent.keyboard('{ArrowRight}');
+      expect(document.activeElement).toBe(button);
+      expect(folder.parentElement!.hasAttribute('open')).toBe(true);
+    });
+
+    it('← on an entry outside any folder stays there', async () => {
+      const { card } = await tree();
+      card.focus();
+      expect(press(card, 'ArrowLeft')).toBe(true);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('takes the keys it moves with from the browser, and leaves it the rest', async () => {
+      const { card, folder } = await tree();
+      card.focus();
+      for (const init of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+        expect(press(card, 'ArrowDown', init)).toBe(false);
+        expect(document.activeElement).toBe(card);
+      }
+      // only a folder opens
+      expect(press(card, 'ArrowRight')).toBe(false);
+      expect(press(card, 'a')).toBe(false);
+      expect(press(card, 'ArrowDown')).toBe(true);
+      expect(document.activeElement).toBe(folder);
+    });
   });
 
   it('? and the sidebar button open the shortcuts', async () => {
@@ -1869,6 +1954,57 @@ describe('App', () => {
     await expect.element(screen.getByRole('banner').getByRole('status')).toHaveTextContent('Results: 1');
   });
 
+  it('the search lists only the section titles that match, and ignores spaces around the query', async () => {
+    const { props } = setup('');
+    props.catalog[0].meta = () =>
+      Promise.resolve({
+        default: {
+          sections: [
+            { title: 'Dismissible', code: '' },
+            { title: 'Open', code: '' }
+          ],
+          doc: null
+        }
+      });
+    props.catalog.push({
+      group: 'ui',
+      name: 'Tabs',
+      dir: '',
+      path: 'ui/Tabs',
+      load,
+      meta: () => Promise.resolve({ default: { sections: [{ title: 'Closed', code: '' }], doc: null } })
+    });
+    const screen = await render(App, { props });
+    const nav = screen.getByRole('navigation', { name: 'Components' });
+    const status = screen.getByRole('banner').getByRole('status');
+    await screen.getByRole('searchbox', { name: 'Search' }).fill('dismiss');
+    await expect.element(nav.getByRole('link', { name: 'Dismissible' })).toBeInTheDocument();
+    await expect.element(status).toHaveTextContent('Results: 1');
+    expect(nav.getByRole('link', { name: 'Open' }).query()).toBeNull();
+    expect(nav.getByRole('link', { name: 'Tabs' }).query()).toBeNull();
+    await screen.getByRole('searchbox', { name: 'Search' }).fill('  tabs  ');
+    await expect.element(nav.getByRole('link', { name: 'Tabs' })).toBeInTheDocument();
+    await expect.element(status).toHaveTextContent('Results: 1');
+  });
+
+  it('the search loads the section titles once, even while they are loading', async () => {
+    const { props } = setup('#/ui/Card');
+    let resolve!: (m: { default: ZukanMeta }) => void;
+    const tabs = vi.fn(() => new Promise<{ default: ZukanMeta }>((r) => (resolve = r)));
+    props.catalog.push({ group: 'ui', name: 'Tabs', dir: '', path: 'ui/Tabs', load, meta: tabs });
+    const screen = await render(App, { props });
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    await search.fill('a');
+    await search.fill('ab');
+    expect(tabs).toHaveBeenCalledOnce();
+    resolve({ default: { sections: [{ title: 'Closed', code: '' }], doc: null } });
+    await search.fill('closed');
+    await expect
+      .element(screen.getByRole('navigation', { name: 'Components' }).getByRole('link', { name: 'Closed' }))
+      .toBeInTheDocument();
+    expect(tabs).toHaveBeenCalledOnce();
+  });
+
   it('the search also finds section titles and links to them', async () => {
     const { props } = setup('');
     props.catalog[0].meta = () =>
@@ -1887,6 +2023,40 @@ describe('App', () => {
     const screen = await render(App, { props });
     await userEvent.keyboard('/');
     await expect.element(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
+  });
+
+  it('/ is taken from the browser on the page, and left to a field, a select and a dialog', async () => {
+    const { props } = setup('');
+    const screen = await render(App, { props });
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    const press = (on: Element) => {
+      const e = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      on.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const editable = document.createElement('div');
+    editable.contentEditable = 'true';
+    for (const field of [
+      document.createElement('input'),
+      document.createElement('textarea'),
+      document.createElement('select'),
+      editable
+    ]) {
+      document.body.append(field);
+      try {
+        expect(press(field)).toBe(false);
+      } finally {
+        field.remove();
+      }
+    }
+    await screen.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+    const close = screen.getByRole('button', { name: 'Close' });
+    await expect.element(close).toBeVisible();
+    expect(press(close.element())).toBe(false);
+    await expect.element(search).not.toHaveFocus();
+    await close.click();
+    expect(press(document.body)).toBe(true);
+    await expect.element(search).toHaveFocus();
   });
 
   it('/ opens the menu and focuses the search on a narrow screen', async () => {

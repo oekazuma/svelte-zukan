@@ -2,7 +2,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import type { TailwindListItem, TailwindSource } from '../types.js';
+import type { TailwindCategoryId, TailwindListItem, TailwindSource, TailwindToken } from '../types.js';
 import App from './App.svelte';
 import { modifier } from './SearchDialog.svelte';
 
@@ -447,6 +447,135 @@ describe('the Tailwind CSS page', () => {
     }
   });
 
+  describe('the samples of each category', () => {
+    const tokens = (id: TailwindCategoryId, values: string[], css = ''): TailwindSource => ({
+      ...source,
+      categories: [
+        { id, title: id, tokens: values.map((value, i) => ({ class: `t-${i}`, cssVariable: null, value })) }
+      ],
+      css
+    });
+    const px = (doc: Document, i = 0) => doc.querySelector(`[data-token="t-${i}"] .zukan-px`)?.textContent ?? null;
+
+    it.each([
+      ['margin', '0.5rem', '8px'],
+      ['spacing', '0.25rem', '4px'],
+      ['width', '20rem', '320px'],
+      ['height', '2rem', '32px'],
+      ['font-size', '1.125rem', '18px'],
+      ['letter-spacing', '0.05rem', '0.8px'],
+      ['line-height', '1.75rem', '28px'],
+      ['border-radius', '0.25rem', '4px'],
+      ['border-width', '0.125rem', '2px']
+    ] as const)('shows the computed px of a %s token', async (id, value, shown) => {
+      const screen = await render(App, { props: props(`#/tailwind?category=${id}`, [item(tokens(id, [value]))]) });
+      const { doc } = await frame(screen.container);
+      await expect.poll(() => px(doc)).toContain(shown);
+    });
+
+    it.each([
+      ['margin', '0.5rem', ['zukan-rows']],
+      ['spacing', '0.25rem', ['zukan-rows', 'zukan-bars']],
+      ['height', '2rem', ['zukan-rows', 'zukan-bars']],
+      ['border-width', '2px', ['zukan-rows']],
+      ['border-radius', '4px', ['zukan-rows']],
+      ['opacity', '50%', ['zukan-rows']],
+      ['z-index', '10', ['zukan-rows', 'zukan-bare']]
+    ] as const)('draws %s as rows', async (id, value, classes) => {
+      const screen = await render(App, { props: props(`#/tailwind?category=${id}`, [item(tokens(id, [value]))]) });
+      const { doc } = await frame(screen.container);
+      expect([...doc.querySelector('ul')!.classList].filter((c) => c.startsWith('zukan-'))).toEqual(classes);
+      expect(doc.querySelector('.zukan-card')).toBeNull();
+    });
+
+    it('draws no z-index, and no sample text on a colour', async () => {
+      const both = { ...source, categories: [tokens('z-index', ['10']).categories[0], source.categories[0]] };
+      const screen = await render(App, { props: props('#/tailwind?category=z-index', [item(both)]) });
+      const { doc } = await frame(screen.container);
+      expect(doc.querySelector('[data-token="t-0"]')!.classList.contains('zukan-unsampled')).toBe(true);
+      expect(doc.querySelector('.zukan-sample')).toBeNull();
+      await setHash('#/tailwind?category=background-color');
+      await expect.poll(() => doc.querySelectorAll('.zukan-card').length).toBe(2);
+      expect(doc.body.textContent).not.toContain('The quick brown fox');
+    });
+
+    it('measures every absolute unit, and nothing that follows the frame or its container', async () => {
+      // a length that follows the frame or its container is only skipped when the value also has an absolute one
+      const values = [
+        '65ch',
+        '2ex',
+        '3lh',
+        '12pt',
+        'calc(100vh - 1rem)',
+        'calc(50dvh - 1rem)',
+        'calc(20vmin + 1rem)',
+        'calc(10cqw - 1rem)',
+        'calc(5cqmin + 1rem)',
+        'calc(100% - 2rem)'
+      ];
+      const screen = await render(App, { props: props('#/tailwind?category=width', [item(tokens('width', values))]) });
+      const { doc } = await frame(screen.container);
+      await expect.poll(() => px(doc, 3)).toContain('16px');
+      for (const i of [0, 1, 2]) expect(px(doc, i), values[i]).toMatch(/\d+(\.\d+)?px/);
+      for (const i of [4, 5, 6, 7, 8, 9]) expect(px(doc, i), values[i]).toBeNull();
+    });
+
+    it("measures a rem at the entry's root font size, as only a breakpoint does not", async () => {
+      const screen = await render(App, {
+        props: props('#/tailwind?category=margin', [item(tokens('margin', ['1rem'], 'html { font-size: 20px }'))])
+      });
+      const { doc } = await frame(screen.container);
+      await expect.poll(() => px(doc)).toContain('20px');
+    });
+
+    it('marks a bar cut off only once it is longer than its track by more than half a pixel', async () => {
+      const screen = await render(App, {
+        props: props('#/tailwind?category=width', [item(tokens('width', ['300.5px']))])
+      });
+      const { doc } = await frame(screen.container);
+      await expect.poll(() => doc.querySelector('[data-token="t-0"] .zukan-bar')).toBeTruthy();
+      const bar = doc.querySelector<HTMLElement>('[data-token="t-0"] .zukan-bar')!;
+      const track = bar.parentElement!;
+      expect(parseFloat(getComputedStyle(track).paddingLeft)).toBeGreaterThan(0.5);
+      expect(parseFloat(getComputedStyle(track).paddingRight)).toBeGreaterThan(0.5);
+      Object.assign(track.style, { boxSizing: 'content-box', width: '300px', maxWidth: 'none', justifySelf: 'start' });
+      await expect
+        .poll(
+          () =>
+            track.clientWidth -
+            parseFloat(getComputedStyle(track).paddingLeft) -
+            parseFloat(getComputedStyle(track).paddingRight)
+        )
+        .toBe(300);
+      // past the frame's next rendering, where its ResizeObserver reports the new size
+      const win = doc.defaultView!;
+      await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+      expect(bar.hasAttribute('data-cut')).toBe(false);
+      track.style.width = '299px';
+      await expect.poll(() => bar.hasAttribute('data-cut')).toBe(true);
+    });
+
+    it('shows Copied for its own while after a second copy, then the button again', async () => {
+      const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+      try {
+        const screen = await render(App, { props: props('#/tailwind') });
+        const { doc } = await frame(screen.container);
+        const live = () => doc.querySelector('[aria-live="polite"]')!.textContent;
+        const button = () => doc.querySelector<HTMLButtonElement>('button[aria-label="Copy class: bg-brand-500"]')!;
+        button().click();
+        await expect.poll(live).toBe('Copied');
+        await new Promise((r) => setTimeout(r, 1500));
+        button().click();
+        // past the 2 seconds of the first copy
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(live()).toBe('Copied');
+        await expect.poll(live, { timeout: 3000 }).toBe('');
+      } finally {
+        writeText.mockRestore();
+      }
+    });
+  });
+
   it('filters by class name and value', async () => {
     const screen = await render(App, { props: props('#/tailwind') });
     const { doc } = await frame(screen.container);
@@ -790,6 +919,71 @@ describe('the Tailwind CSS page', () => {
     expect(screen.container.querySelector('iframe')).toBeNull();
   });
 
+  it('shows why an entry did not load, and never loads one that has an error', async () => {
+    const errored = { ...item(source, 'compile failed'), load: vi.fn(item(source).load) };
+    const errorScreen = await render(App, { props: props('#/tailwind', [errored]) });
+    await expect.element(errorScreen.getByText('compile failed', { exact: false })).toBeInTheDocument();
+    expect(errored.load).not.toHaveBeenCalled();
+    errorScreen.unmount();
+    for (const [load, shown] of [
+      [() => Promise.reject(new Error('gone')), 'Could not load the Tailwind CSS data: gone'],
+      [() => Promise.reject('refused'), 'Could not load the Tailwind CSS data: refused'],
+      [
+        () => Promise.resolve({ default: { ...source, error: 'no theme' } }),
+        'Could not load the Tailwind CSS data: no theme'
+      ]
+    ] as const) {
+      const screen = await render(App, { props: props('#/tailwind', [{ ...item(source), load }]) });
+      await expect.element(screen.getByText('Could not load', { exact: false })).toHaveTextContent(shown);
+      screen.unmount();
+    }
+  });
+
+  it('keeps the selected entry when an earlier load fails later', async () => {
+    let reject!: (e: Error) => void;
+    const other = { ...source, id: 'other', file: 'src/other.css', version: '4.9.9' };
+    const tailwind = [{ ...item(source), load: () => new Promise<never>((_, r) => (reject = r)) }, item(other)];
+    const screen = await render(App, { props: props('#/tailwind?source=app', tailwind) });
+    await setHash('#/tailwind?source=other');
+    await expect.element(screen.getByRole('main').getByText('v4.9.9', { exact: false })).toBeInTheDocument();
+    reject(new Error('late'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('Could not load', { exact: false }).query()).toBeNull();
+    await expect.element(screen.getByRole('main').getByText('v4.9.9', { exact: false })).toBeInTheDocument();
+  });
+
+  it("groups Full config by the namespaces after the entry's prefix", async () => {
+    const prefixed: TailwindSource = { ...source, prefix: 'tw', variables: { '--tw-color-brand': '#ff3e00' } };
+    const screen = await render(App, { props: props('#/tailwind?category=full-config', [item(prefixed)]) });
+    await expect.element(screen.getByText('--tw-color-*')).toBeInTheDocument();
+  });
+
+  it('shows Copied for its own while after a second copy in Full config, then the variable again', async () => {
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    try {
+      const screen = await render(App, { props: props('#/tailwind?category=full-config') });
+      const live = () => screen.container.querySelector('[aria-live="polite"]')!.textContent;
+      await screen.getByRole('button', { name: 'Copy variable: --text-lg' }).click();
+      await expect.poll(live).toBe('Copied');
+      await new Promise((r) => setTimeout(r, 1500));
+      await screen.getByRole('button', { name: 'Copy variable: --text-lg' }).click();
+      // past the 2 seconds of the first copy
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(live()).toBe('Copied');
+      await expect.poll(live, { timeout: 3000 }).toBe('');
+    } finally {
+      writeText.mockRestore();
+    }
+  });
+
+  it('sizes the sample frame to its tokens', async () => {
+    const screen = await render(App, { props: props('#/tailwind') });
+    const { iframe, doc } = await frame(screen.container);
+    const root = doc.querySelector('.zukan-tokens')!;
+    await expect.poll(() => iframe.style.height).toBe(`${Math.ceil(root.getBoundingClientRect().height)}px`);
+    expect(parseFloat(iframe.style.height)).toBeGreaterThan(0);
+  });
+
   it('shows a card for each entry on the top page, linking to its page', async () => {
     const other = { ...source, id: 'other', file: 'src/other.css' };
     const screen = await render(App, { props: props('', [item(source), item(other)]) });
@@ -814,6 +1008,51 @@ describe('the Tailwind CSS page', () => {
     const swatch = screen.container.querySelector<HTMLElement>('.thumb span')!;
     expect(getComputedStyle(swatch).backgroundColor).toBe('rgb(255, 62, 0)');
     expect([...document.querySelectorAll('style')].some((s) => s.textContent!.includes('.bg-brand-500'))).toBe(false);
+  });
+
+  it('draws one swatch per palette on a card, or the first background colours when fewer have a 500', async () => {
+    const color = (name: string | null, value: string): TailwindToken => ({ class: name, cssVariable: null, value });
+    const theme = (id: string, tokens: TailwindToken[]): TailwindSource => ({
+      ...source,
+      id,
+      file: `src/${id}.css`,
+      categories: [
+        { id: 'text-color', title: 'Text Color', tokens: [color('text-ink', 'rgb(1, 1, 1)')] },
+        { id: 'background-color', title: 'Background Color', tokens }
+      ]
+    });
+    const palettes = [0, 1, 2, 3].flatMap((i) => [
+      color(`bg-p${i}-100`, `rgb(${i}, 0, 1)`),
+      color(`bg-p${i}-500`, `rgb(${i}, 0, 5)`)
+    ]);
+    // a keyword is no colour to draw
+    const many = [
+      color('bg-inherit', 'inherit'),
+      ...Array.from({ length: 30 }, (_, i) => color(`bg-c${i}-${i < 3 ? 500 : 100}`, `rgb(${i}, 1, 0)`))
+    ];
+    const textOnly: TailwindSource = { ...source, id: 'text', file: 'src/text.css', categories: [] };
+    const screen = await render(App, {
+      props: props('', [
+        item(theme('palettes', [...palettes, color(null, 'rgb(9, 9, 9)')])),
+        item(theme('many', many)),
+        item(textOnly),
+        item(theme('broken', palettes), 'broken')
+      ])
+    });
+    const section = screen.getByRole('region', { name: 'Tailwind CSS' });
+    const swatches = (file: string) =>
+      [
+        ...section
+          .getByRole('link', { name: file })
+          .element()
+          .closest('.card')!
+          .querySelectorAll<HTMLElement>('.thumb span')
+      ].map((span) => span.style.backgroundColor);
+    await expect.poll(() => swatches('src/palettes.css')).toEqual([0, 1, 2, 3].map((i) => `rgb(${i}, 0, 5)`));
+    await expect.poll(() => swatches('src/many.css')).toEqual(many.slice(1, 25).map((token) => token.value));
+    await expect.element(section.getByRole('link', { name: 'src/text.css' })).toBeInTheDocument();
+    expect(swatches('src/text.css')).toEqual([]);
+    expect(swatches('src/broken.css')).toEqual([]);
   });
 
   it('shows the card of an entry that fails to load without its numbers', async () => {
