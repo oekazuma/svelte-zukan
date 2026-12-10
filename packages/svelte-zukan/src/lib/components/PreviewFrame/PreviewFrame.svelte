@@ -259,13 +259,13 @@
       const { bottom, viewport, needs } = read(found);
       const grown = bottom - last.bottom;
       const resized = viewport - last.viewport;
-      const changed = Math.abs(resized) >= 1 || Math.abs(needs - last.needs) >= 1;
+      // content that follows the viewport is left shorter or taller than its frame by the check below; measured again
+      // with nothing changed, it would move the frame by the difference each time. Kept from then on, `last` adds up
+      // changes smaller than a pixel until they reach the next whole one
+      if (ready && Math.abs(resized) < 1 && Math.ceil(needs) === Math.ceil(last.needs)) return;
       last = { bottom, needs, viewport };
       // a script that sizes content from the window's height does so after the resize, too late for `fit` to see
       if (ready && Math.abs(resized) >= 1 && Math.abs(grown - resized) < 2) return;
-      // content that follows the viewport is left shorter or taller than its frame by the check above; measured again
-      // with nothing changed, it would move the frame by the difference each time
-      if (ready && !changed) return;
       const next = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(needs)));
       // stretched to the expanded stage, the frame shows more than the content needs, and content sized to the viewport
       // takes the stage's height, which it would keep after leaving; what fits in the stage is measured on leaving

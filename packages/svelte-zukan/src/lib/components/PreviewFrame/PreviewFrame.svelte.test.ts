@@ -548,6 +548,18 @@ describe('PreviewFrame resizing', () => {
       expect(await settled(iframe)).toBe(216);
     });
 
+    it('content that grows by less than a pixel at a time is followed', async () => {
+      const { iframe } = await frameOf('<div id="box" style="height:100px"></div>');
+      expect(await settled(iframe)).toBe(116);
+      const box = iframe.contentDocument!.getElementById('box')!;
+      const win = iframe.contentWindow!;
+      for (const height of [100.5, 101, 101.5, 102, 102.5]) {
+        box.style.height = `${height}px`;
+        await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+      }
+      expect(await settled(iframe)).toBe(119);
+    });
+
     it('content that doubles with the root font size (the 200% text check) is followed, and goes back', async () => {
       const { iframe } = await frameOf('<div style="height:10rem"></div>');
       expect(await settled(iframe)).toBe(176);
