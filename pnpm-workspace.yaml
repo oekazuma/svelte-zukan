@@ -22,7 +22,7 @@ catalog:
   '@changesets/cli': ^3.1.0
   '@eslint/js': ^10.0.1
   '@sveltejs/adapter-static': ^4.0.1
-  '@sveltejs/kit': ^3.5.0
+  '@sveltejs/kit': ^3.5.1
   '@sveltejs/package': ^3.0.3
   '@sveltejs/vite-plugin-svelte': ^7.3.3
   '@tailwindcss/node': 4.3.5
