@@ -1,5 +1,17 @@
 # svelte-zukan
 
+## 0.17.3
+
+### Patch Changes
+
+- 431acc8: fix: in a browser without the Popover API (Firefox before 125), Escape leaves the expanded preview again, and scrolling or resizing the catalog page no longer throws an error.
+- 431acc8: fix: keep the size label of the hover measurement inside the preview: it went below the frame for an element with no room above it, such as one at the top of a preview fitted to its content, and past its right edge for one near that edge. A label wider than the preview, as a long list of classes makes it, wraps, and leaves out classes from its end where it would be taller than the preview, so the size stays in view.
+- 431acc8: fix: a preview whose content becomes exactly as tall as its frame a second time grows by the body's margins again, instead of keeping the frame's height and cutting the content.
+- cc983f4: fix: keep a preview's height for content sized to the viewport that changes while the preview is expanded, such as `min-height: calc(100vh - 64px)` with a message that comes and goes. It used to keep the expanded stage's height after leaving. Content that a script sizes from the window's height, in a padded box or with an offset, no longer grows each time it is measured again, such as on a width preset.
+- c9fe9d3: fix: do not take a directive named `title`, such as `style:title`, for a section's title, and print a props type without the trailing commas Prettier writes on broken lines, as in `(item: string, index: number) => void`.
+- 431acc8: fix: the table of contents marks the section in view after a jump that carries headings past the top third of the window in one frame, as dragging the scrollbar or a find in the page does, instead of keeping the section it marked before, and marks none once every heading is below the top third again. A section that a link brought into view still stays marked until the reader scrolls with the wheel or a touch, presses a key, or clicks on the page.
+- 431acc8: fix: with the `theme` option set, the `open_component` and `check_accessibility` WebMCP tools ignore a `theme` a call names anyway, which put it in the URL and checked the preview with the other `prefers-color-scheme`.
+
 ## 0.17.2
 
 ### Patch Changes
