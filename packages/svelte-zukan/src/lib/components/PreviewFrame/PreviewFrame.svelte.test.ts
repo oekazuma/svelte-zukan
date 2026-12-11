@@ -552,12 +552,16 @@ describe('PreviewFrame resizing', () => {
       const { iframe } = await frameOf('<div id="box" style="height:100px"></div>');
       expect(await settled(iframe)).toBe(116);
       const box = iframe.contentDocument!.getElementById('box')!;
-      const win = iframe.contentWindow!;
-      for (const height of [100.5, 101, 101.5, 102, 102.5]) {
+      for (const [height, frame] of [
+        [100.3, 117],
+        [100.6, 117],
+        [100.9, 117],
+        [101.2, 118],
+        [101.5, 118]
+      ]) {
         box.style.height = `${height}px`;
-        await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+        expect(await settled(iframe), String(height)).toBe(frame);
       }
-      expect(await settled(iframe)).toBe(119);
     });
 
     it('content that doubles with the root font size (the 200% text check) is followed, and goes back', async () => {
@@ -708,7 +712,8 @@ describe('PreviewFrame resizing', () => {
     it.for([
       ['as tall as the window', '<div id="box"></div>', 'innerHeight'],
       ['in a padded box', '<div style="padding:4px"><div id="box"></div></div>', 'innerHeight'],
-      ['taller than the window', '<div id="box"></div>', 'innerHeight + 40']
+      ['taller than the window', '<div id="box"></div>', 'innerHeight + 40'],
+      ['taller than the window by a fraction of a pixel', '<div id="box"></div>', 'innerHeight + 40.5']
     ])('content sized by a script %s does not grow on width presets', async ([, html, height]) => {
       const { screen, iframe } = await frameOf(
         `${html}<script>
