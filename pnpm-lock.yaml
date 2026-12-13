@@ -272,7 +272,7 @@ catalogs:
       version: 3.1.0
 
 overrides:
-  '@mapbox/node-pre-gyp>tar': ^8.1.5
+  '@mapbox/node-pre-gyp>tar': ^8.1.6
   '@tailwindcss/typography>postcss-selector-parser': ^7.2.0
   css-select>css-what: ^8.1.0
   svgo>css-what: ^8.1.0
@@ -5120,8 +5120,8 @@ packages:
     resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
     engines: {node: '>=6'}
 
-  tar@8.1.5:
-    resolution: {integrity: sha512-59kJNNa8gqGzB/R+qFijxZx6HY0ItDoEutkEG9BY00b4vbJ9F3QdP4jLg9LkP6sG0fPSBL9wVSCrEhFRHEbjaA==}
+  tar@8.1.6:
+    resolution: {integrity: sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==}
     engines: {node: '>=22'}
 
   thenify-all@1.6.0:
@@ -6624,7 +6624,7 @@ snapshots:
       node-fetch: 2.7.0
       nopt: 8.1.0
       semver: 7.8.6
-      tar: 8.1.5
+      tar: 8.1.6
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -10673,7 +10673,7 @@ snapshots:
 
   tapable@2.3.4: {}
 
-  tar@8.1.5: {}
+  tar@8.1.6: {}
 
   thenify-all@1.6.0:
     dependencies:
