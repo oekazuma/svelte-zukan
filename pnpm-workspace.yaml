@@ -22,7 +22,7 @@ overrides:
   '@vercel/routing-utils>path-to-regexp': ^6.3.0
 
 catalog:
-  '@changesets/cli': ^3.1.0
+  '@changesets/cli': ^3.2.0
   '@eslint/js': ^10.0.1
   '@sveltejs/adapter-static': ^4.0.1
   '@sveltejs/kit': ^3.5.2
