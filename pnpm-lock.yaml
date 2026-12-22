@@ -217,8 +217,8 @@ catalogs:
       specifier: ^5.1.2
       version: 5.1.2
     blume:
-      specifier: ^2.3.1
-      version: 2.3.1
+      specifier: ^2.3.2
+      version: 2.3.2
     eslint:
       specifier: ^10.17.0
       version: 10.17.0
@@ -317,7 +317,7 @@ importers:
     dependencies:
       blume:
         specifier: 'catalog:'
-        version: 2.3.1(@shikijs/themes@4.6.1)(@types/node@22.20.8)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript-eslint/types@8.76.0)(@vercel/functions@3.13.0(ws@8.23.2))(@vitejs/devtools@0.7.6)(csstype@3.2.4)(prettier@3.10.3)(svelte@5.61.1(@typescript-eslint/types@8.76.0))(vite@8.4.4)(ws@8.23.2)(yaml@2.9.1)
+        version: 2.3.2(@shikijs/themes@4.6.1)(@types/node@22.20.8)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript-eslint/types@8.76.0)(@vercel/functions@3.13.0(ws@8.23.2))(@vitejs/devtools@0.7.6)(csstype@3.2.4)(prettier@3.10.3)(svelte@5.61.1(@typescript-eslint/types@8.76.0))(vite@8.4.4)(ws@8.23.2)(yaml@2.9.1)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -2679,8 +2679,8 @@ packages:
   bindings@1.5.0:
     resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}
 
-  blume@2.3.1:
-    resolution: {integrity: sha512-7uZI8lXrsaoeTANfqs+6+ijHfjoCqgCCHX0F2pxtc7vDuFvE5F6bAurrSQnA+m+ydZcGgAZaRZaz0Pc0nnvR+w==}
+  blume@2.3.2:
+    resolution: {integrity: sha512-vMjheOLoGjjJ4GGiluje2ZeBEdBIY2f4xBpqpwET4rr6WGucYtZ9iSyehHGS0dzIewm4I52K+WID/AZXXsj0nQ==}
     engines: {node: '>=22.19.0'}
     hasBin: true
     peerDependencies:
@@ -7700,7 +7700,7 @@ snapshots:
     dependencies:
       file-uri-to-path: 1.0.0
 
-  blume@2.3.1(@shikijs/themes@4.6.1)(@types/node@22.20.8)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript-eslint/types@8.76.0)(@vercel/functions@3.13.0(ws@8.23.2))(@vitejs/devtools@0.7.6)(csstype@3.2.4)(prettier@3.10.3)(svelte@5.61.1(@typescript-eslint/types@8.76.0))(vite@8.4.4)(ws@8.23.2)(yaml@2.9.1):
+  blume@2.3.2(@shikijs/themes@4.6.1)(@types/node@22.20.8)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@typescript-eslint/types@8.76.0)(@vercel/functions@3.13.0(ws@8.23.2))(@vitejs/devtools@0.7.6)(csstype@3.2.4)(prettier@3.10.3)(svelte@5.61.1(@typescript-eslint/types@8.76.0))(vite@8.4.4)(ws@8.23.2)(yaml@2.9.1):
     dependencies:
       '@astrojs/check': 0.9.12(prettier@3.10.3)(typescript@6.0.3)
       '@astrojs/markdown-satteri': 0.4.10
