@@ -24,10 +24,10 @@ overrides:
 catalog:
   '@changesets/cli': ^3.2.0
   '@eslint/js': ^10.0.1
-  '@sveltejs/adapter-static': ^4.0.1
-  '@sveltejs/kit': ^3.5.3
+  '@sveltejs/adapter-static': ^4.0.2
+  '@sveltejs/kit': ^3.6.0
   '@sveltejs/package': ^3.0.3
-  '@sveltejs/vite-plugin-svelte': ^7.3.3
+  '@sveltejs/vite-plugin-svelte': ^7.4.0
   '@tailwindcss/node': 4.3.5
   '@tailwindcss/vite': 4.3.5
   '@types/node': ^26.6.12
@@ -43,7 +43,7 @@ catalog:
   prettier-plugin-svelte: ^4.2.0
   publint: ^0.3.25
   svelte: ^5.63.0
-  svelte-check: ^4.8.1
+  svelte-check: ^4.8.2
   tailwindcss: 4.3.5
   typescript: ^6.0.3
   typescript-eslint: ^8.77.0
