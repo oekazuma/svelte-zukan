@@ -1,5 +1,11 @@
 # svelte-zukan
 
+## 0.17.4
+
+### Patch Changes
+
+- 4d4062f: fix: read the props types of a component in a library built with `svelte-package` 4, which writes them as `Button.d.svelte.ts`.
+
 ## 0.17.3
 
 ### Patch Changes
