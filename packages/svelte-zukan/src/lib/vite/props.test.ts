@@ -978,7 +978,40 @@ describe('extractProps with imported types', () => {
     ]);
   });
 
-  it('reads the .svelte.d.ts that svelte-package writes, and a .svelte.ts module', () => {
+  it('reads the .d.svelte.ts that svelte-package 4 writes in a directory of its own', () => {
+    write(
+      'node_modules/my-ui/package.json',
+      JSON.stringify({
+        exports: {
+          '.': { types: './dist/types/index.d.ts', svelte: './dist/src/index.js' },
+          './Card.svelte': { types: './dist/types/Card.d.svelte.ts', svelte: './dist/src/Card.svelte' }
+        }
+      })
+    );
+    write('node_modules/my-ui/dist/types/index.d.ts', "export { default as Section } from './Section.svelte';\n");
+    write('node_modules/my-ui/dist/src/Section.svelte', '<script>\n  let { title } = $props();\n</script>\n');
+    write(
+      'node_modules/my-ui/dist/types/Section.d.svelte.ts',
+      `type $$ComponentProps = {
+    /** the heading */
+    title: string;
+};
+declare const Section: import("svelte").Component<$$ComponentProps, {}, "">;
+type Section = ReturnType<typeof Section>;
+export default Section;
+`
+    );
+    write('node_modules/my-ui/dist/types/Card.d.svelte.ts', 'export type CardProps = { padded?: boolean };\n');
+    const file = component(
+      "  import type { ComponentProps } from 'svelte';\n  import type { Section } from 'my-ui';\n  import type { CardProps } from 'my-ui/Card.svelte';\n  let { title, padded }: ComponentProps<typeof Section> & CardProps = $props();"
+    );
+    expect(read(file)!.props.map((p) => [p.name, p.type, p.required, p.description])).toEqual([
+      ['title', 'string', true, 'the heading'],
+      ['padded', 'boolean', false, null]
+    ]);
+  });
+
+  it('reads the .svelte.d.ts that svelte-package 3 writes, and a .svelte.ts module', () => {
     write(
       'node_modules/my-ui/package.json',
       JSON.stringify({ exports: { '.': { types: './dist/index.d.ts', svelte: './dist/index.js' } } })
@@ -1004,7 +1037,7 @@ export default Button;
 `
     );
     write('node_modules/my-ui/dist/Section.svelte', '<script>\n  let { title, children } = $props();\n</script>\n');
-    // as svelte-package writes `packages/svelte-zukan/dist/Section.svelte.d.ts`
+    // as svelte-package 3 writes the types of a `Section.svelte`
     write(
       'node_modules/my-ui/dist/Section.svelte.d.ts',
       `import { type Snippet } from 'svelte';
@@ -1030,7 +1063,8 @@ export default Section;
       ['title', 'string', null],
       ['children', 'Snippet', null]
     ]);
-    expect(found.files).toEqual([stateful]);
+    // creating the first one would refresh the props: TypeScript reads it before the module
+    expect(found.files).toEqual([`${tmp}/lib/stateful.d.svelte.ts`, stateful]);
   });
 
   it('reads the .d.ts of a .js subpath of a package without exports', () => {

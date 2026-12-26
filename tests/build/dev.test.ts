@@ -16,7 +16,7 @@ let browser: Browser | undefined;
 const logged: string[] = [];
 
 beforeAll(async () => {
-  if (!existsSync(join(pkg, 'dist/index.js')))
+  if (!existsSync(join(pkg, 'dist/src/index.js')))
     throw new Error('run `pnpm run package` first: this test uses the built package');
   // the vite-svelte fixture with the package installed as npm installs it: copied into node_modules, not linked,
   // so that the plugin finds itself installed. Its dependencies and the app's are linked
@@ -29,7 +29,7 @@ beforeAll(async () => {
   symlinkSync(join(pkg, 'node_modules'), join(installed, 'node_modules'), 'junction');
   symlinkSync(join(fixtures, 'node_modules/svelte'), join(app, 'node_modules/svelte'), 'junction');
 
-  const { zukan } = await import(pathToFileURL(join(installed, 'dist/vite/index.js')).href);
+  const { zukan } = await import(pathToFileURL(join(installed, 'dist/src/vite/index.js')).href);
   const logger = createLogger('error');
   logger.info = (message) => void logged.push(message);
   server = await createServer({

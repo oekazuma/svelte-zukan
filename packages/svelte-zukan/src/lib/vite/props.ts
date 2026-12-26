@@ -294,9 +294,10 @@ function declarationsOf(file: string): string[] {
 
 /** the files `./types` may point to, in the order TypeScript with a bundler tries them */
 function filesOf(base: string): string[] {
-  // svelte-package publishes a component's types as `Button.svelte.d.ts`, next to a `Button.svelte` without them
+  // svelte-package writes a component's types as `Button.d.svelte.ts` in a directory of their own; before version 4, as
+  // `Button.svelte.d.ts` next to a `Button.svelte` without them
   const declared = base.endsWith('.svelte')
-    ? [`${base}.ts`, `${base}.d.ts`, base]
+    ? [base.replace(/svelte$/, 'd.svelte.ts'), `${base}.ts`, `${base}.d.ts`, base]
     : /\.[cm]?[jt]s$/.test(base)
       ? declarationsOf(base)
       : [`${base}.ts`, `${base}.d.ts`, `${base}/index.ts`, `${base}/index.d.ts`];
