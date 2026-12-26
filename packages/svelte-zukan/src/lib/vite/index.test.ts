@@ -1126,6 +1126,20 @@ describe('hotUpdate of the catalog list', () => {
     expect(server.watcher.add).toHaveBeenLastCalledWith([`${outside}/Base.svelte`]);
   });
 
+  it('watches for the module next to a component outside the root, not for the types svelte-package would write', async () => {
+    const { root, outside } = await makeApp();
+    await writeFile(`${outside}/Base.svelte`, `<script module lang="ts">export type Props = { a: number };</script>`);
+    await writeFile(
+      `${root}/src/A.svelte`,
+      `<script lang="ts">import type { Props } from '../../outside/Base.svelte'; let { a }: Props = $props();</script>`
+    );
+    const { p } = boot(root);
+    const server = fakeServer(root);
+    p.configureServer(server);
+    p.load.call({ addWatchFile: vi.fn() }, '\0' + metaId('app/A'));
+    expect(server.watcher.add).toHaveBeenLastCalledWith([`${outside}/Base.svelte`, `${outside}/Base.svelte.ts`]);
+  });
+
   it('watches every missing props type file outside the root with FSEvents, which reports each name it was given', async () => {
     const { root, outside } = await makeApp();
     await writeFile(
