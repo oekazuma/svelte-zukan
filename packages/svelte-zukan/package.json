@@ -40,23 +40,21 @@
     "skills",
     "!dist/**/*.test.*",
     "!dist/**/*.spec.*",
-    "!dist/**/*.zukan.svelte",
-    "!dist/**/*.zukan.svelte.d.ts",
-    "!dist/**/*.zukan.md"
+    "!dist/**/*.zukan.*"
   ],
   "sideEffects": [
     "**/*.css"
   ],
-  "svelte": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "svelte": "./dist/src/index.js",
+  "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "svelte": "./dist/index.js"
+      "types": "./dist/types/index.d.ts",
+      "svelte": "./dist/src/index.js"
     },
     "./vite": {
-      "types": "./dist/vite/index.d.ts",
-      "default": "./dist/vite/index.js"
+      "types": "./dist/types/vite/index.d.ts",
+      "default": "./dist/src/vite/index.js"
     }
   },
   "peerDependencies": {

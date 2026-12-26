@@ -271,11 +271,12 @@ export function zukan(options: ZukanOptions = {}): Plugin {
     // the creation of each missing file it was given. Without it, only for the first missing name it was given in a
     // directory, for as long as it runs, and it gives one in a missing directory to the directory above it: so only the
     // candidate read first, or a component, which is created as `Base.svelte` rather than as the `Base.svelte.ts` read
-    // before it
+    // before it. `Base.d.svelte.ts` comes last: svelte-package writes it, nobody by hand
     const fsEvents = watcher?.options.useFsEvents;
     const dirs = new Set<string>();
-    const svelteFirst = deps.toSorted((a, b) => Number(b.endsWith('.svelte')) - Number(a.endsWith('.svelte')));
-    const outside = svelteFirst.filter((file) => {
+    const rank = (file: string) => (file.endsWith('.svelte') ? 0 : file.endsWith('.d.svelte.ts') ? 2 : 1);
+    const ranked = deps.toSorted((a, b) => rank(a) - rank(b));
+    const outside = ranked.filter((file) => {
       if (isInside(file, root)) return false;
       if (fsEvents || existsSync(file)) return true;
       const dir = dirname(file);

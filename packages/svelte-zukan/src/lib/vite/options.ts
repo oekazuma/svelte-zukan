@@ -22,10 +22,10 @@ export type ZukanOptions = {
   build?: boolean | { outDir?: string };
 };
 
-/** a file of the catalog SPA shipped with this library (`src/lib/app/` here, `dist/app/` when published) */
+/** a file of the catalog SPA shipped with this library (`src/lib/app/` here, `dist/src/app/` when published) */
 export const appFile = (name: string) => normalizePath(fileURLToPath(new URL(`../app/${name}`, import.meta.url)));
 
-/** the library's own directory (`src/lib/` here, `dist/` when published); the SPA imports files from all over it */
+/** the library's own directory (`src/lib/` here, `dist/src/` when published); the SPA imports files from all over it */
 export const libDir = normalizePath(fileURLToPath(new URL('..', import.meta.url))).replace(/\/$/, '');
 
 const LOCALES = ['en', 'ja'];
